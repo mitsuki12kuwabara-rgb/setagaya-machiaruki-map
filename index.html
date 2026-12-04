@@ -64,9 +64,10 @@ header{position:relative;z-index:800;background:var(--card);border-bottom:1px so
 
 /* 追加ガイド帯 */
 .addbar{position:absolute;left:0;right:0;top:0;z-index:650;background:var(--key);color:#fff;
-  padding:10px 12px;font-size:13px;font-weight:700;display:none;align-items:center;gap:8px;justify-content:center;text-align:center}
+  padding:10px 12px;font-size:13px;font-weight:700;display:none;align-items:center;gap:8px;justify-content:center;text-align:center;flex-wrap:wrap}
 .addbar.show{display:flex}
-.addbar button{margin-left:6px;border:0;background:rgba(255,255,255,.25);color:#fff;border-radius:8px;padding:6px 10px;font-weight:700;cursor:pointer}
+.addbar button{margin-left:6px;border:0;background:rgba(255,255,255,.25);color:#fff;border-radius:8px;padding:7px 12px;font-weight:800;cursor:pointer}
+.addbar button.ok{background:#fff;color:var(--key)}
 
 /* 凡例 */
 .legend{position:absolute;left:12px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:600;
@@ -165,6 +166,7 @@ textarea{min-height:64px;resize:vertical}
     <div class="syncpill" id="syncpill"></div>
     <div class="legend" id="legend"></div>
     <div class="fabcol">
+      <button class="fab key" id="addFab" title="お店を追加" style="display:none">＋</button>
       <button class="fab small" id="filterFab" title="絞り込み">⚙</button>
       <button class="fab small" id="locFab" title="現在地">📍</button>
     </div>
@@ -487,9 +489,9 @@ function renderLegend(){
 
 /* ====================== モード切替 ====================== */
 function setMode(m){
-  mode=m; addMode=null; routeEditGroup=null; hideAddbar();
+  mode=m; addMode=null; routeEditGroup=null; hideAddbar(); clearPlaceMarker();
   Array.prototype.forEach.call(document.querySelectorAll(".tab"),function(t){ t.classList.toggle("active",t.dataset.mode===m); });
-  render(); closeSheet();
+  render(); closeSheet(); refreshAddFab();
 }
 document.getElementById("tabs").addEventListener("click",function(e){ var t=e.target.closest(".tab"); if(t) setMode(t.dataset.mode); });
 
@@ -565,14 +567,37 @@ function placeForm(p){
   function opt(v,t,cur){ return '<option value="'+v+'"'+(cur===v?" selected":"")+'>'+t+'</option>'; }
 }
 
-var newPlaceLatLng=null;
-function startAddPlace(){ if(!canEdit){ needLogin(); return; } addMode="place"; showAddbar("地図をタップして、お店の場所を決めてください"); }
-function startAddDiscovery(){ if(!canEdit){ needLogin(); return; } addMode="discovery"; showAddbar("地図をタップして、発見した場所を決めてください"); }
+/* === ピンを置いて追加（ドラッグ＆タップで位置決め） === */
+var placeMarker=null;
+function clearPlaceMarker(){ if(placeMarker){ map.removeLayer(placeMarker); placeMarker=null; } }
+function startAddPlace(){ beginPlace("place"); }
+function startAddDiscovery(){ beginPlace("discovery"); }
+function beginPlace(kind){
+  if(!canEdit){ needLogin(); return; }
+  closeSheet(); clearPlaceMarker(); addMode=kind;
+  var col=(kind==="discovery")?"#e5261f":"#16a34a";
+  placeMarker=L.marker(map.getCenter(),{icon:pinIcon(col,""),draggable:true,autoPan:true,zIndexOffset:1000}).addTo(map);
+  showPlaceBar(kind);
+}
+function showPlaceBar(kind){
+  var label=(kind==="discovery")?"発見した場所":"お店の場所";
+  var a=document.getElementById("addbar");
+  a.innerHTML='<span>📍'+label+'：ピンをドラッグ、または地図をタップして動かせます</span>'+
+    '<button class="ok" id="placeOk">この場所にする</button><button id="placeCancel">やめる</button>';
+  a.classList.add("show");
+  document.getElementById("placeOk").onclick=confirmPlace;
+  document.getElementById("placeCancel").onclick=cancelPlace;
+}
+function cancelPlace(){ addMode=null; clearPlaceMarker(); hideAddbar(); }
+function confirmPlace(){
+  if(!placeMarker){ cancelPlace(); return; }
+  var ll=placeMarker.getLatLng(), kind=addMode;
+  addMode=null; clearPlaceMarker(); hideAddbar();
+  if(kind==="discovery") discoveryFormAt(ll.lat,ll.lng); else placeFormAt(ll.lat,ll.lng);
+}
 
 map.on("click",function(e){
-  if(addMode==="place"){ addMode=null; hideAddbar(); var ll=e.latlng; placeFormAt(ll.lat,ll.lng); }
-  else if(addMode==="discovery"){ addMode=null; hideAddbar(); discoveryFormAt(e.latlng.lat,e.latlng.lng); }
-  else if(mode==="route" && routeEditGroup){ /* ルート編集中はタップ無効（ピンから追加） */ }
+  if((addMode==="place"||addMode==="discovery") && placeMarker){ placeMarker.setLatLng(e.latlng); }
 });
 function placeFormAt(lat,lng){ placeForm({lat:lat,lng:lng}); }
 function discoveryFormAt(lat,lng){
@@ -603,6 +628,13 @@ document.getElementById("filterFab").addEventListener("click",function(){
   else if(mode==="route") routePanel();
   else kidsFilterPanel();
 });
+document.getElementById("addFab").addEventListener("click",function(){
+  if(mode==="kids") startAddDiscovery(); else startAddPlace();
+});
+function refreshAddFab(){ var f=document.getElementById("addFab"); if(!f) return;
+  f.style.display=(canEdit && (mode==="coop"||mode==="kids"))?"flex":"none";
+  f.title=(mode==="kids")?"発見を記録":"お店を追加";
+}
 function coopFilterPanel(){
   var h='<p class="note">表示する協力度を選べます。</p><div class="chips" id="cf">'+
     Object.keys(STATUS).map(function(k){return '<button class="chip '+(fCoop[k]?"":"off")+'" data-k="'+k+'"><span class="sw" style="background:'+SCOL[k]+'"></span>'+STATUS[k].t+'</button>';}).join("")+'</div>';
@@ -618,7 +650,7 @@ function kidsFilterPanel(){
   var h='<p class="note">表示する発見の種類とグループを選べます。</p><div class="chips" id="kf">'+
     Object.keys(KTYPE).map(function(k){return '<button class="chip '+(fKids[k]?"":"off")+'" data-k="'+k+'">'+KTYPE[k].e+' '+KTYPE[k].t+'</button>';}).join("")+'</div>';
   h+='<label class="fld">グループ</label><select id="kg"><option value="all">すべて</option>'+gs.map(function(g){return '<option value="'+g.id+'"'+(fKids.group===g.id?" selected":"")+'>'+esc(g.name)+'</option>';}).join("")+'</select>';
-  if(canEdit) h+='<div class="btnrow"><button class="btn primary" id="addDiscBtn">＋ 発見を記録（地図をタップ）</button></div>';
+  if(canEdit) h+='<div class="btnrow"><button class="btn primary" id="addDiscBtn">＋ 発見を記録</button></div>';
   else h+='<div class="hint">記録するには、右上の「🔑 合言葉」でログインしてください。</div>';
   openSheet("子ども地図を絞り込む", h);
   document.getElementById("kf").addEventListener("click",function(e){ var b=e.target.closest(".chip"); if(!b)return;
@@ -723,6 +755,7 @@ function updateLoginUI(){
   b.innerHTML=canEdit?("👤 "+esc(operator||"編集中")):"🔑 合言葉";
   document.getElementById("logoutRow").style.display=canEdit?"block":"none";
   document.getElementById("loginGo").style.display=canEdit?"none":"block";
+  refreshAddFab();
 }
 
 /* ====================== 起動 ====================== */

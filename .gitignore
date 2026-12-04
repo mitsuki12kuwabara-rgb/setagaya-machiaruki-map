@@ -2,6 +2,10 @@
 start.bat
 .claude/
 COMMERCIAL_USE.md
+
+# 制作素材（協力店の元画像・ビラPDFなど。公開リポジトリには載せない）
+協力店/
+*.pdf
 tools/.clasp.json
 *.xlsx
 *.xls

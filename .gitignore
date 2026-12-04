@@ -1,6 +1,7 @@
 # ローカル専用・公開しないもの
 start.bat
 .claude/
+COMMERCIAL_USE.md
 tools/.clasp.json
 *.xlsx
 *.xls

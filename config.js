@@ -11,7 +11,7 @@
    ===================================================================== */
 window.__CONFIG = {
   // Apps Script ウェブアプリの URL（末尾が /exec）。未設定なら "" のまま。
-  SHEET_URL: "",
+  SHEET_URL: "https://script.google.com/macros/s/AKfycbyGYskstbHlJCE-cfNj9nUoO4M8KxNMRF9LahCf_rIRGK2l90ZDZUkXp7ZsrN6DN-uL/exec",
 
   // このページが必要とするバックエンドの版。バックエンド(.gs)が古いと警告します。
   REQUIRED_BACKEND: 1,

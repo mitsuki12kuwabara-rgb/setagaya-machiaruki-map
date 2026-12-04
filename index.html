@@ -267,7 +267,7 @@ function login(name,key){
       localStorage.setItem(LS_OP,operator); localStorage.setItem(LS_K,teamKey);
       pullServer(); return {ok:true}; }
     return {ok:false,error:(res&&res.error)||"ng"};
-  });
+  }).catch(function(){ return {ok:false,error:"net"}; });
 }
 function logout(){ canEdit=false; teamKey=""; localStorage.removeItem(LS_K); updateLoginUI(); setMode(mode); }
 
@@ -609,7 +609,7 @@ document.getElementById("loginGo").addEventListener("click",function(){
   document.getElementById("loginMsg").textContent="確認中…";
   login(name,key).then(function(res){
     if(res.ok){ closeLogin(); updateLoginUI(); flash(res.local?"この端末だけで編集できます":"ログインしました"); setMode(mode); }
-    else { document.getElementById("loginMsg").textContent = res.error==="key"?"合言葉が違います":(res.error==="nokey"?"サーバー側で合言葉が未設定です":"ログインできませんでした"); }
+    else { document.getElementById("loginMsg").textContent = res.error==="key"?"合言葉が違います":(res.error==="nokey"?"サーバー側で合言葉が未設定です（メニュー②で設定）":(res.error==="net"?"サーバーに接続できません（公開設定＝全員 とネットを確認）":"ログインできませんでした")); }
   });
 });
 document.getElementById("logoutBtn").addEventListener("click",function(){ logout(); closeLogin(); flash("ログアウトしました"); });

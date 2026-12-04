@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5">
 <title>まちあるきマップ｜サンタさんからのおねがい（世田谷区）</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min.css">
 <style>
 :root{
   --key:#2e9e5b; --key-d:#217a44;
@@ -47,6 +48,10 @@ header{position:relative;z-index:800;background:var(--card);border-bottom:1px so
 .basepick button{border:0;background:#fff;padding:8px 10px;font-size:12px;font-weight:700;color:var(--sub);cursor:pointer;min-height:40px;border-right:1px solid var(--line)}
 .basepick button:last-child{border-right:0}
 .basepick button.active{background:var(--key);color:#fff}
+/* 目安の駅・集合場所ピル */
+.stn{display:inline-flex;align-items:center;gap:3px;background:#273445;color:#fff;font-size:11px;font-weight:700;padding:3px 9px;border-radius:13px;white-space:nowrap;box-shadow:0 2px 5px rgba(0,0,0,.4);border:1.5px solid #fff;transform:translate(-50%,-50%)}
+.stn .ico{font-size:11px;line-height:1}
+.stn.hub{background:#7a4fd0}
 
 /* FAB群 */
 .fabcol{position:absolute;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:700;display:flex;flex-direction:column;gap:10px}
@@ -191,6 +196,8 @@ textarea{min-height:64px;resize:vertical}
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
 <script src="config.js"></script>
 <script src="data.js"></script>
 <script>
@@ -272,33 +279,71 @@ function login(name,key){
 function logout(){ canEdit=false; teamKey=""; localStorage.removeItem(LS_K); updateLoginUI(); setMode(mode); }
 
 /* ====================== 地図 ====================== */
-var ATTR='地理院タイル（国土地理院）｜Leaflet';
-var BASES={
-  sukkiri:{name:"すっきり", url:"https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png", max:18},
-  meyasu :{name:"目安",     url:"https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg", max:18},
-  kihon  :{name:"基本",     url:"https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png", max:18}
-};
+// 3段階ベース（すっきり=最適化ベクタ / 目安=すっきり+目印 / 基本=淡色）
+// 政治家ICT(event-map) clean_basemap.js と 多摩市高齢者マップ の実装を踏襲。
+var ATTR_PALE="地理院タイル（淡色地図・国土地理院）";
+var ATTR_VEC="<a href='https://maps.gsi.go.jp/development/ichiran.html' target='_blank' rel='noopener'>国土地理院最適化ベクトルタイル</a>（試験公開）を加工して作成";
 var map=L.map("map",{zoomControl:false,attributionControl:true}).setView(SEED.meta.center||[35.6466,139.6527], SEED.meta.zoom||16);
 L.control.attribution({prefix:false}).addTo(map);
 L.control.zoom({position:"topleft"}).addTo(map);
-var baseLayer=null, baseKey=CFG.DEFAULT_BASEMAP||"kihon";
-function setBase(key){
-  if(!BASES[key]) key="kihon"; baseKey=key;
-  if(baseLayer) map.removeLayer(baseLayer);
-  var b=BASES[key];
-  baseLayer=L.tileLayer(b.url,{maxZoom:b.max,maxNativeZoom:18,attribution:ATTR}).addTo(map);
-  Array.prototype.forEach.call(document.querySelectorAll(".basepick button"),function(btn){
-    btn.classList.toggle("active", btn.dataset.base===key); });
+
+function zl(a,za,b,zb,c,zc){ return ["interpolate",["linear"],["zoom"],a,za,b,zb,c,zc]; }
+function gsiCleanStyle(){ return { version:8,
+  sources:{ gsi:{ type:"vector", minzoom:4, maxzoom:16,
+    tiles:["https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/{z}/{x}/{y}.pbf"], attribution:ATTR_VEC } },
+  layers:[
+    { id:"bg", type:"background", paint:{ "background-color":"#f4f5f0" } },
+    { id:"water", type:"fill", source:"gsi", "source-layer":"WA", paint:{ "fill-color":"#cfe2ef" } },
+    { id:"park", type:"fill", source:"gsi", "source-layer":"SpcfArea", paint:{ "fill-color":"#e7efe1","fill-opacity":0.75 } },
+    { id:"rd-casing", type:"line", source:"gsi", "source-layer":"RdEdg", layout:{ "line-cap":"round","line-join":"round" }, paint:{ "line-color":"#d7d8d1","line-width":zl(12,0.6,16,1.6,19,2.6) } },
+    { id:"rd-fill", type:"line", source:"gsi", "source-layer":"RdCompt", layout:{ "line-cap":"round","line-join":"round" }, paint:{ "line-color":"#ffffff","line-width":zl(13,0.6,16,2.4,19,5) } },
+    { id:"river", type:"line", source:"gsi", "source-layer":"RvrCL", paint:{ "line-color":"#9cc4dd","line-width":1.2 } },
+    { id:"rail", type:"line", source:"gsi", "source-layer":"RailCL", paint:{ "line-color":"#9aa0a6","line-width":1.3,"line-dasharray":[3,2] } },
+    { id:"bld", type:"fill", source:"gsi", "source-layer":"BldA", paint:{ "fill-color":"#e4ddcd","fill-outline-color":"#b3ac98" } }
+  ] }; }
+
+// 目安の目印（🚉駅 / 🏁集合場所）。駅座標はWikipedia記載値（東急世田谷線）。
+var STATIONS=[
+  {name:"区役所（集合）", lat:35.6466, lng:139.6527, hub:true},
+  {name:"松陰神社前駅", lat:35.643972, lng:139.655250},
+  {name:"世田谷駅", lat:35.643444, lng:139.650611},
+  {name:"上町駅", lat:35.643389, lng:139.646611},
+  {name:"宮の坂駅", lat:35.647972, lng:139.644972},
+  {name:"若林駅", lat:35.646000, lng:139.659889},
+  {name:"三軒茶屋駅", lat:35.644111, lng:139.668972}
+];
+var paleLayer=L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png',{maxZoom:18,maxNativeZoom:18,attribution:ATTR_PALE});
+var vecLayer=null, vecOk=(typeof L.maplibreGL==="function");
+if(vecOk){ try{ vecLayer=L.maplibreGL({style:gsiCleanStyle(),attribution:ATTR_VEC}); }catch(e){ vecOk=false; vecLayer=null; } }
+var stationLayer=L.layerGroup();
+STATIONS.forEach(function(s){
+  var ic=L.divIcon({className:"",html:'<div class="stn'+(s.hub?' hub':'')+'"><span class="ico">'+(s.hub?'🏁':'🚉')+'</span>'+s.name+'</div>',iconSize:[0,0],iconAnchor:[0,0]});
+  stationLayer.addLayer(L.marker([s.lat,s.lng],{icon:ic,keyboard:false,interactive:false,zIndexOffset:500}));
+});
+var baseMode="__init", baseBtns={};
+function setBase(m){
+  if(m==="sukkiri")m="clean"; if(m==="meyasu")m="guide"; if(m==="kihon")m="basic";
+  if(!/^(clean|guide|basic)$/.test(m)) m="guide";
+  if(m===baseMode) return;
+  [paleLayer,vecLayer].forEach(function(l){ if(l&&map.hasLayer(l)) map.removeLayer(l); });
+  if(m==="basic"||!vecLayer){ paleLayer.addTo(map); } else { vecLayer.addTo(map); }
+  if(m==="guide"){ if(!map.hasLayer(stationLayer)) stationLayer.addTo(map); }
+  else if(map.hasLayer(stationLayer)) map.removeLayer(stationLayer);
+  baseMode=m;
+  Object.keys(baseBtns).forEach(function(k){ baseBtns[k].className=(k===m)?"active":""; });
 }
-// 基図スイッチ（右上）
-var basepick=L.control({position:"topright"});
-basepick.onAdd=function(){ var d=L.DomUtil.create("div","basepick");
-  d.innerHTML=Object.keys(BASES).map(function(k){return '<button data-base="'+k+'">'+BASES[k].name+'</button>';}).join("");
-  L.DomEvent.disableClickPropagation(d);
-  d.addEventListener("click",function(e){ var b=e.target.closest("button"); if(b) setBase(b.dataset.base); });
-  return d; };
-basepick.addTo(map);
-setBase(baseKey);
+var BaseCtl=L.Control.extend({ options:{position:"topright"},
+  onAdd:function(){ var wrap=L.DomUtil.create("div","basepick");
+    [["clean","すっきり"],["guide","目安"],["basic","基本"]].forEach(function(d){
+      var b=L.DomUtil.create("button","",wrap); b.type="button"; b.textContent=d[1];
+      if(d[0]===baseMode) b.className="active";
+      b.onclick=function(){ setBase(d[0]); };
+      baseBtns[d[0]]=b;
+    });
+    L.DomEvent.disableClickPropagation(wrap); L.DomEvent.disableScrollPropagation(wrap); return wrap; }
+});
+map.addControl(new BaseCtl());
+setBase(CFG.DEFAULT_BASEMAP||"guide");
 
 var layer=L.layerGroup().addTo(map);   // 描画レイヤ（モードごとに作り直す）
 

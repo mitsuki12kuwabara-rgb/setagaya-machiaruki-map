@@ -17,7 +17,7 @@ window.__CONFIG = {
   REQUIRED_BACKEND: 1,
 
   // 既定の地図の見た目（"sukkiri" すっきり / "meyasu" 目安 / "kihon" 基本）
-  DEFAULT_BASEMAP: "kihon",
+  DEFAULT_BASEMAP: "meyasu",
 
   // サーバーと同期する間隔（ミリ秒）。30秒。
   SYNC_INTERVAL_MS: 30000

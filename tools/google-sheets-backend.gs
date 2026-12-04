@@ -1,0 +1,144 @@
+/* =====================================================================
+   まちあるきマップ チーム共有バックエンド（Google Apps Script）
+   ---------------------------------------------------------------------
+   役割：地図の「協力店 / ルート / 子どもの発見」を、合言葉を知っている人だけが
+         複数の端末からリアルタイムに共有・編集できるようにする。
+   方式：多摩市高齢者マップと同じ「合言葉(TEAM_KEY)方式」。
+         認証は合言葉。URL が知られても、合言葉が合わない人は読み書きできない。
+   セットアップ手順：tools/google-sheets-setup.md を参照。
+   ===================================================================== */
+
+var BACKEND_VERSION = 1;              // config.js の REQUIRED_BACKEND と対応
+var SHEET_RECORDS = "records";        // データ本体（1行=1レコード）
+var SHEET_HISTORY = "history";        // だれが・いつ・なにを したかの記録
+
+/* ---- メニュー（スプレッドシートを開くと上部に出ます） ---- */
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu("まちあるきマップ")
+    .addItem("① 最初のシートを作る", "setupSheets")
+    .addItem("② 合言葉を決める／変える", "setTeamKey")
+    .addItem("（確認）いまの合言葉を表示", "showTeamKey")
+    .addToUi();
+}
+
+function setupSheets() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss.getSheetByName(SHEET_RECORDS)) {
+    var s = ss.insertSheet(SHEET_RECORDS);
+    s.appendRow(["id", "kind", "json", "ts", "operator", "deleted"]);
+    s.setFrozenRows(1);
+  }
+  if (!ss.getSheetByName(SHEET_HISTORY)) {
+    var h = ss.insertSheet(SHEET_HISTORY);
+    h.appendRow(["日時", "操作者", "action", "件数", "詳細"]);
+    h.setFrozenRows(1);
+  }
+  SpreadsheetApp.getUi().alert("シートを用意しました。次に『② 合言葉を決める』を押してください。");
+}
+
+function setTeamKey() {
+  var ui = SpreadsheetApp.getUi();
+  var r = ui.prompt("合言葉を決める", "チームで使う合言葉（パスワード）を入力してください。", ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  var key = (r.getResponseText() || "").trim();
+  if (!key) { ui.alert("空の合言葉は設定できません。"); return; }
+  PropertiesService.getScriptProperties().setProperty("TEAM_KEY", key);
+  ui.alert("合言葉を設定しました。この合言葉を、地図を使う人にだけ伝えてください。");
+}
+
+function showTeamKey() {
+  var key = PropertiesService.getScriptProperties().getProperty("TEAM_KEY");
+  SpreadsheetApp.getUi().alert(key ? ("いまの合言葉：" + key) : "まだ合言葉が未設定です。");
+}
+
+/* ---- 通信入口 ---- */
+function doGet(e) {
+  // 動作確認用。データは返さない。
+  return json({ ok: true, backend: BACKEND_VERSION, hint: "POST で action=ping/pull/push を送ってください。" });
+}
+
+function doPost(e) {
+  var body = {};
+  try { body = JSON.parse(e.postData.contents); } catch (err) { return json({ ok: false, error: "badjson" }); }
+
+  var action = body.action || "";
+
+  // ping 以外も含め、まず合言葉を確認
+  var saved = PropertiesService.getScriptProperties().getProperty("TEAM_KEY");
+  if (!saved) return json({ ok: false, error: "nokey", backend: BACKEND_VERSION });
+  if ((body.key || "") !== saved) {
+    Utilities.sleep(1200);                      // 総当たり対策（わざと遅らせる）
+    return json({ ok: false, error: "key" });
+  }
+
+  if (action === "ping") return json({ ok: true, backend: BACKEND_VERSION });
+  if (action === "pull") return doPull();
+  if (action === "push") return doPush(body);
+  return json({ ok: false, error: "action" });
+}
+
+function doPull() {
+  var sh = sheet(SHEET_RECORDS);
+  var values = sh.getDataRange().getValues();
+  var out = [];
+  for (var i = 1; i < values.length; i++) {
+    var row = values[i];
+    if (!row[0]) continue;
+    var data = {};
+    try { data = JSON.parse(row[2] || "{}"); } catch (err) { data = {}; }
+    out.push({ id: row[0], kind: row[1], data: data, ts: Number(row[3]) || 0,
+               operator: row[4] || "", deleted: row[5] === true || row[5] === "TRUE" || row[5] === 1 });
+  }
+  return json({ ok: true, backend: BACKEND_VERSION, records: out });
+}
+
+function doPush(body) {
+  var recs = body.records || [];
+  var operator = (body.operator || "匿名").toString().slice(0, 40);
+  var sh = sheet(SHEET_RECORDS);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var values = sh.getDataRange().getValues();
+    var index = {};                                  // id -> 行番号(1始まり)
+    for (var i = 1; i < values.length; i++) { if (values[i][0]) index[values[i][0]] = i + 1; }
+
+    var changed = 0;
+    for (var j = 0; j < recs.length; j++) {
+      var r = recs[j];
+      if (!r || !r.id) continue;
+      var ts = Number(r.ts) || Date.now();
+      var rowData = [r.id, r.kind || "", JSON.stringify(r.data || {}), ts, operator, !!r.deleted];
+      var at = index[r.id];
+      if (at) {
+        var oldTs = Number(values[at - 1][3]) || 0;
+        if (ts >= oldTs) { sh.getRange(at, 1, 1, 6).setValues([rowData]); changed++; }  // 後勝ち
+      } else {
+        sh.appendRow(rowData); changed++;
+      }
+    }
+    if (changed > 0) {
+      sheet(SHEET_HISTORY).appendRow([new Date(), operator, "push", changed, summarize(recs)]);
+    }
+    return json({ ok: true, backend: BACKEND_VERSION, changed: changed });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ---- 小さな道具 ---- */
+function sheet(name) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(name);
+  if (!sh) { setupSheets(); sh = ss.getSheetByName(name); }
+  return sh;
+}
+function summarize(recs) {
+  var m = {};
+  for (var i = 0; i < recs.length; i++) { var k = (recs[i].kind || "?") + (recs[i].deleted ? "(削除)" : ""); m[k] = (m[k] || 0) + 1; }
+  return Object.keys(m).map(function (k) { return k + ":" + m[k]; }).join(" / ");
+}
+function json(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}

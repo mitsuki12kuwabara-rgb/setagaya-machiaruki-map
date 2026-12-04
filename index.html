@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5">
+<title>まちあるきマップ｜サンタさんからのおねがい（世田谷区）</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{
+  --key:#2e9e5b; --key-d:#217a44;
+  --ink:#1f2430; --sub:#5a6474; --line:#e3e7ee; --bg:#f6f8fb; --card:#ffffff;
+  --visit:#2e9e5b; --flyer:#2b7fd0; --nego:#e6a010; --cand:#8a94a6; --land:#7a4fd0;
+  --like:#e8569b; --danger:#e8573a; --waku:#f2b705;
+  --headerH:112px;
+  --shadow:0 6px 24px rgba(20,30,50,.14);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic ProN","Yu Gothic UI","Meiryo",system-ui,sans-serif;color:var(--ink);background:var(--bg);overflow:hidden}
+#app{position:fixed;inset:0;display:flex;flex-direction:column}
+
+/* ---- ヘッダー ---- */
+header{position:relative;z-index:800;background:var(--card);border-bottom:1px solid var(--line);
+  padding:8px 10px calc(8px + env(safe-area-inset-top)) 10px;padding-top:calc(8px + env(safe-area-inset-top))}
+.htop{display:flex;align-items:center;gap:8px}
+.brand{font-weight:800;font-size:15px;line-height:1.2;flex:1;min-width:0}
+.brand small{display:block;font-weight:600;color:var(--sub);font-size:11px;margin-top:1px}
+.loginbtn{flex:none;border:1px solid var(--line);background:#fff;border-radius:999px;
+  padding:8px 12px;font-size:13px;font-weight:700;color:var(--ink);min-height:40px;display:flex;align-items:center;gap:6px;cursor:pointer}
+.loginbtn.on{background:var(--key);color:#fff;border-color:var(--key)}
+.tabs{display:flex;gap:6px;margin-top:8px}
+.tab{flex:1;border:1px solid var(--line);background:#fff;border-radius:12px;padding:9px 4px;min-height:48px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer;line-height:1.1}
+.tab b{font-size:13px;font-weight:800}
+.tab span{font-size:10px;color:var(--sub)}
+.tab .ic{font-size:17px}
+.tab.active{background:var(--key);border-color:var(--key)}
+.tab.active b,.tab.active span,.tab.active .ic{color:#fff}
+
+/* ---- 地図 ---- */
+#mapwrap{position:relative;flex:1;min-height:0}
+#map{position:absolute;inset:0}
+.leaflet-container{background:#eef1f5;font:inherit}
+
+/* 基図スイッチ */
+.basepick{background:#fff;border-radius:12px;box-shadow:var(--shadow);overflow:hidden;display:flex}
+.basepick button{border:0;background:#fff;padding:8px 10px;font-size:12px;font-weight:700;color:var(--sub);cursor:pointer;min-height:40px;border-right:1px solid var(--line)}
+.basepick button:last-child{border-right:0}
+.basepick button.active{background:var(--key);color:#fff}
+
+/* FAB群 */
+.fabcol{position:absolute;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:700;display:flex;flex-direction:column;gap:10px}
+.fab{width:52px;height:52px;border-radius:50%;border:0;background:#fff;box-shadow:var(--shadow);font-size:22px;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--ink)}
+.fab.key{background:var(--key);color:#fff}
+.fab.small{width:46px;height:46px;font-size:19px}
+
+/* 追加ガイド帯 */
+.addbar{position:absolute;left:0;right:0;top:0;z-index:650;background:var(--key);color:#fff;
+  padding:10px 12px;font-size:13px;font-weight:700;display:none;align-items:center;gap:8px;justify-content:center;text-align:center}
+.addbar.show{display:flex}
+.addbar button{margin-left:6px;border:0;background:rgba(255,255,255,.25);color:#fff;border-radius:8px;padding:6px 10px;font-weight:700;cursor:pointer}
+
+/* 凡例 */
+.legend{position:absolute;left:12px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:600;
+  background:#fff;border-radius:12px;box-shadow:var(--shadow);padding:8px 10px;font-size:11.5px;max-width:52vw}
+.legend h4{margin:0 0 5px;font-size:11px;color:var(--sub);font-weight:800;letter-spacing:.03em}
+.legend .row{display:flex;align-items:center;gap:6px;margin:3px 0;line-height:1.1}
+.dot{width:14px;height:14px;border-radius:50%;flex:none;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.12)}
+
+/* ピン */
+.pin{width:30px;height:30px;border-radius:50% 50% 50% 2px;transform:rotate(45deg);border:2.5px solid #fff;
+  box-shadow:0 2px 6px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center}
+.pin b{transform:rotate(-45deg);color:#fff;font-size:14px;font-weight:800}
+.rstop{width:26px;height:26px;border-radius:50%;border:2.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);
+  display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:13px}
+.kpin{width:34px;height:34px;border-radius:50%;border:2.5px solid #fff;box-shadow:0 2px 7px rgba(0,0,0,.35);
+  display:flex;align-items:center;justify-content:center;font-size:18px}
+
+/* ---- パネル（フィルタ / ルート編集） ---- */
+.sheet{position:absolute;left:0;right:0;bottom:0;z-index:900;background:#fff;border-radius:18px 18px 0 0;
+  box-shadow:0 -8px 30px rgba(20,30,50,.22);transform:translateY(110%);transition:transform .28s cubic-bezier(.2,.7,.2,1);
+  max-height:82vh;display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom)}
+.sheet.show{transform:translateY(0)}
+.sheet .grab{width:42px;height:5px;border-radius:3px;background:#d7dce5;margin:9px auto 4px}
+.sheet .shead{display:flex;align-items:center;gap:8px;padding:4px 16px 10px;border-bottom:1px solid var(--line)}
+.sheet .shead b{font-size:16px;flex:1}
+.sheet .sbody{overflow:auto;padding:14px 16px 20px}
+.xbtn{border:0;background:#eef1f5;border-radius:10px;width:40px;height:40px;font-size:18px;cursor:pointer;color:var(--sub)}
+
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 10px}
+.chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:8px 12px;font-size:13px;font-weight:700;
+  cursor:pointer;min-height:40px;display:inline-flex;align-items:center;gap:6px}
+.chip.off{opacity:.42}
+.chip .sw{width:12px;height:12px;border-radius:50%}
+label.fld{display:block;font-size:12px;font-weight:800;color:var(--sub);margin:12px 0 4px}
+input[type=text],textarea,select{width:100%;border:1px solid var(--line);border-radius:10px;padding:11px;font-size:15px;font-family:inherit;background:#fff}
+textarea{min-height:64px;resize:vertical}
+.btnrow{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.btn{flex:1;min-width:120px;border:0;border-radius:12px;padding:13px;font-size:15px;font-weight:800;cursor:pointer;min-height:48px}
+.btn.primary{background:var(--key);color:#fff}
+.btn.ghost{background:#eef1f5;color:var(--ink)}
+.btn.warn{background:#fff;color:var(--danger);border:1px solid #f3cfc8}
+.badge{display:inline-block;border-radius:999px;padding:3px 9px;font-size:11.5px;font-weight:800;color:#fff}
+.kv{display:flex;gap:8px;margin:6px 0;font-size:14px}
+.kv .k{color:var(--sub);min-width:58px;font-weight:700}
+.typebtns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.typebtns button{border:2px solid var(--line);background:#fff;border-radius:14px;padding:12px 4px;cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;gap:4px;font-weight:800;font-size:13px;min-height:72px}
+.typebtns button .e{font-size:24px}
+.typebtns button.sel{border-color:var(--ink)}
+.stoprow{display:flex;align-items:center;gap:8px;padding:8px;border:1px solid var(--line);border-radius:10px;margin:6px 0}
+.stoprow .n{width:24px;height:24px;border-radius:50%;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex:none}
+.stoprow .nm{flex:1;font-size:14px;font-weight:700}
+.stoprow .mv{border:0;background:#eef1f5;border-radius:8px;width:34px;height:34px;font-size:16px;cursor:pointer}
+.note{font-size:12.5px;color:var(--sub);line-height:1.5}
+.hint{background:#fff7e6;border:1px solid #f3e3bf;border-radius:10px;padding:10px;font-size:12.5px;color:#7a5a10;margin-top:10px}
+
+/* モーダル */
+.modal{position:fixed;inset:0;z-index:1000;background:rgba(15,20,30,.5);display:none;align-items:flex-end;justify-content:center}
+.modal.show{display:flex}
+.modal .box{background:#fff;border-radius:18px 18px 0 0;width:100%;max-width:520px;padding:18px 16px calc(18px + env(safe-area-inset-bottom));box-shadow:var(--shadow)}
+.modal h3{margin:2px 0 6px;font-size:18px}
+.syncpill{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:720;background:#1f2430;color:#fff;
+  padding:7px 14px;border-radius:999px;font-size:12.5px;font-weight:700;box-shadow:var(--shadow);opacity:0;transition:opacity .2s;pointer-events:none}
+.syncpill.show{opacity:1}
+
+@media(min-width:860px){
+  :root{--headerH:120px}
+  .brand{font-size:17px}
+  .sheet{left:auto;right:16px;bottom:16px;top:calc(var(--headerH) + 16px);width:400px;border-radius:16px;max-height:none;transform:translateX(120%)}
+  .sheet.show{transform:translateX(0)}
+  .sheet .grab{display:none}
+  .modal{align-items:center}
+  .modal .box{border-radius:18px}
+  .legend{max-width:240px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="htop">
+      <div class="brand">サンタさんからのおねがい まちあるきマップ
+        <small>世田谷区・2026年12月20日（土）13:30–16:30</small></div>
+      <button class="loginbtn" id="loginBtn">🔑 合言葉</button>
+    </div>
+    <div class="tabs" id="tabs">
+      <button class="tab active" data-mode="coop"><span class="ic">🏪</span><b>協力店</b><span>ピンと協力度</span></button>
+      <button class="tab" data-mode="route"><span class="ic">🧭</span><b>ルート</b><span>グループの道</span></button>
+      <button class="tab" data-mode="kids"><span class="ic">🗺️</span><b>子ども地図</b><span>すき/あぶない/わくわく</span></button>
+    </div>
+  </header>
+
+  <div id="mapwrap">
+    <div id="map"></div>
+    <div class="addbar" id="addbar"></div>
+    <div class="syncpill" id="syncpill"></div>
+    <div class="legend" id="legend"></div>
+    <div class="fabcol">
+      <button class="fab small" id="filterFab" title="絞り込み">⚙</button>
+      <button class="fab small" id="locFab" title="現在地">📍</button>
+    </div>
+  </div>
+</div>
+
+<!-- 情報・編集パネル -->
+<div class="sheet" id="sheet">
+  <div class="grab"></div>
+  <div class="shead"><b id="sheetTitle">詳細</b><button class="xbtn" id="sheetClose">✕</button></div>
+  <div class="sbody" id="sheetBody"></div>
+</div>
+
+<!-- 合言葉モーダル -->
+<div class="modal" id="loginModal">
+  <div class="box">
+    <h3>🔑 合言葉でログイン</h3>
+    <p class="note">合言葉を知っている人だけが、協力店・ルート・子どもの発見を<b>追加・編集</b>できます。見るだけなら不要です。</p>
+    <label class="fld">お名前（記録に残ります）</label>
+    <input type="text" id="opName" placeholder="例：くわばら">
+    <label class="fld">合言葉</label>
+    <input type="text" id="opKey" placeholder="チームで決めた合言葉" autocomplete="off">
+    <div id="loginMsg" class="note" style="color:var(--danger);min-height:16px;margin-top:6px"></div>
+    <div class="btnrow">
+      <button class="btn ghost" id="loginCancel">とじる</button>
+      <button class="btn primary" id="loginGo">ログイン</button>
+    </div>
+    <div id="logoutRow" style="display:none;margin-top:10px">
+      <button class="btn warn" id="logoutBtn" style="width:100%">ログアウト</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="config.js"></script>
+<script src="data.js"></script>
+<script>
+(function(){
+"use strict";
+var CFG = window.__CONFIG||{}, SEED = window.__DATA||{};
+var SHEET = (CFG.SHEET_URL||"").trim();
+var SHARED = !!SHEET;
+
+/* ====================== レコード・ストア ====================== */
+// 全データを {id:{id,kind,data,ts,deleted}} で持つ。seed→local→serverの順にマージ（ts後勝ち）。
+var LS_KEY="machiaruki_records_v1", LS_OP="machiaruki_operator", LS_K="machiaruki_key", LS_PEND="machiaruki_pending_v1";
+var store={};          // id -> record
+var pending={};        // 未送信レコード id -> record
+var operator = localStorage.getItem(LS_OP)||"";
+var teamKey  = localStorage.getItem(LS_K)||"";
+var canEdit=false;
+
+function recFromSeed(){
+  (SEED.places||[]).forEach(function(p){ put({id:p.id,kind:"place",ts:1,deleted:false,data:strip(p)}); });
+  (SEED.groups||[]).forEach(function(g){ put({id:g.id,kind:"group",ts:1,deleted:false,data:strip(g)}); });
+  (SEED.discoveries||[]).forEach(function(d){ put({id:d.id,kind:"discovery",ts:(d.ts||1),deleted:false,data:strip(d)}); });
+}
+function strip(o){ var c={}; for(var k in o){ if(k!=="id") c[k]=o[k]; } return c; }
+function put(r){ var cur=store[r.id]; if(!cur || (r.ts||0)>=(cur.ts||0)) store[r.id]=r; }
+function loadLocal(){
+  try{ var raw=localStorage.getItem(LS_KEY); if(raw){ var o=JSON.parse(raw); Object.keys(o).forEach(function(id){ put(o[id]); }); } }catch(e){}
+  try{ var p=localStorage.getItem(LS_PEND); if(p) pending=JSON.parse(p)||{}; }catch(e){}
+}
+function saveLocal(){
+  try{ localStorage.setItem(LS_KEY, JSON.stringify(store)); }catch(e){}
+  try{ localStorage.setItem(LS_PEND, JSON.stringify(pending)); }catch(e){}
+}
+function upsert(kind,id,data,deleted){
+  var r={id:id,kind:kind,data:data||{},ts:Date.now(),deleted:!!deleted};
+  store[id]=r; pending[id]=r; saveLocal();
+  render(); push();
+}
+function list(kind){
+  var out=[]; Object.keys(store).forEach(function(id){ var r=store[id]; if(r.kind===kind && !r.deleted){ var o=Object.assign({id:id},r.data); out.push(o);} });
+  return out;
+}
+function getPlace(id){ var r=store[id]; return (r&&r.kind==="place"&&!r.deleted)?Object.assign({id:id},r.data):null; }
+
+/* ====================== サーバー同期（合言葉） ====================== */
+function serverCall(payload){
+  return fetch(SHEET,{method:"POST",redirect:"follow",headers:{"Content-Type":"text/plain;charset=utf-8"},
+    body:JSON.stringify(payload)}).then(function(r){return r.json();});
+}
+function pullServer(){
+  if(!SHARED) return Promise.resolve();
+  return serverCall({key:teamKey||"(none)",action:"pull"}).then(function(res){
+    if(!res||!res.ok){ return; }
+    (res.records||[]).forEach(function(r){ put({id:r.id,kind:r.kind,data:r.data||{},ts:r.ts||0,deleted:!!r.deleted}); });
+    saveLocal(); render();
+  }).catch(function(){});
+}
+function push(){
+  if(!SHARED || !canEdit) return;           // 共有ONかつログイン時だけ送信
+  var recs=Object.keys(pending).map(function(id){return pending[id];});
+  if(!recs.length) return;
+  serverCall({key:teamKey,action:"push",operator:operator||"匿名",records:recs}).then(function(res){
+    if(res&&res.ok){ pending={}; saveLocal(); flash("保存しました"); }
+    else { flash("保存を保留（通信待ち）"); }
+  }).catch(function(){ flash("オフライン：保存を保留"); });
+}
+function login(name,key){
+  if(!SHARED){ // この端末だけモード
+    operator=name||"この端末"; canEdit=true; localStorage.setItem(LS_OP,operator);
+    return Promise.resolve({ok:true,local:true});
+  }
+  return serverCall({key:key,action:"ping"}).then(function(res){
+    if(res&&res.ok){ operator=name||"匿名"; teamKey=key; canEdit=true;
+      localStorage.setItem(LS_OP,operator); localStorage.setItem(LS_K,teamKey);
+      pullServer(); return {ok:true}; }
+    return {ok:false,error:(res&&res.error)||"ng"};
+  });
+}
+function logout(){ canEdit=false; teamKey=""; localStorage.removeItem(LS_K); updateLoginUI(); setMode(mode); }
+
+/* ====================== 地図 ====================== */
+var ATTR='地理院タイル（国土地理院）｜Leaflet';
+var BASES={
+  sukkiri:{name:"すっきり", url:"https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png", max:18},
+  meyasu :{name:"目安",     url:"https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg", max:18},
+  kihon  :{name:"基本",     url:"https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png", max:18}
+};
+var map=L.map("map",{zoomControl:false,attributionControl:true}).setView(SEED.meta.center||[35.6466,139.6527], SEED.meta.zoom||16);
+L.control.attribution({prefix:false}).addTo(map);
+L.control.zoom({position:"topleft"}).addTo(map);
+var baseLayer=null, baseKey=CFG.DEFAULT_BASEMAP||"kihon";
+function setBase(key){
+  if(!BASES[key]) key="kihon"; baseKey=key;
+  if(baseLayer) map.removeLayer(baseLayer);
+  var b=BASES[key];
+  baseLayer=L.tileLayer(b.url,{maxZoom:b.max,maxNativeZoom:18,attribution:ATTR}).addTo(map);
+  Array.prototype.forEach.call(document.querySelectorAll(".basepick button"),function(btn){
+    btn.classList.toggle("active", btn.dataset.base===key); });
+}
+// 基図スイッチ（右上）
+var basepick=L.control({position:"topright"});
+basepick.onAdd=function(){ var d=L.DomUtil.create("div","basepick");
+  d.innerHTML=Object.keys(BASES).map(function(k){return '<button data-base="'+k+'">'+BASES[k].name+'</button>';}).join("");
+  L.DomEvent.disableClickPropagation(d);
+  d.addEventListener("click",function(e){ var b=e.target.closest("button"); if(b) setBase(b.dataset.base); });
+  return d; };
+basepick.addTo(map);
+setBase(baseKey);
+
+var layer=L.layerGroup().addTo(map);   // 描画レイヤ（モードごとに作り直す）
+
+/* アイコン */
+function pinIcon(color,label){ return L.divIcon({className:"",html:'<div class="pin" style="background:'+color+'"><b>'+(label||"")+'</b></div>',
+  iconSize:[30,30],iconAnchor:[6,28]}); }
+function stopIcon(color,n){ return L.divIcon({className:"",html:'<div class="rstop" style="background:'+color+'">'+n+'</div>',
+  iconSize:[26,26],iconAnchor:[13,13]}); }
+function kidIcon(color,emoji){ return L.divIcon({className:"",html:'<div class="kpin" style="background:'+color+'">'+emoji+'</div>',
+  iconSize:[34,34],iconAnchor:[17,17]}); }
+
+var STATUS={visit:{c:"var(--visit)",t:"訪問OK"},flyer:{c:"var(--flyer)",t:"ビラ掲示OK"},
+  nego:{c:"var(--nego)",t:"交渉中"},candidate:{c:"var(--cand)",t:"候補・未打診"}};
+var SCOL={visit:"#2e9e5b",flyer:"#2b7fd0",nego:"#e6a010",candidate:"#8a94a6",land:"#7a4fd0"};
+var KIND_ICON={bakery:"🥐",cafe:"☕",landmark:"🏁",other:"📍"};
+var KTYPE={like:{e:"❤️",c:"#e8569b",t:"すき"},danger:{e:"⚠️",c:"#e8573a",t:"あぶない"},wakuwaku:{e:"⭐",c:"#f2b705",t:"ワクワク"}};
+
+/* ====================== 状態 ====================== */
+var mode="coop";
+var fCoop={visit:true,flyer:true,nego:true,candidate:true};
+var fKids={like:true,danger:true,wakuwaku:true,group:"all"};
+var routeShow={};        // groupId -> bool
+var addMode=null;        // "place" | "discovery" | null
+var routeEditGroup=null; // ルート編集中の groupId
+
+/* ====================== 描画 ====================== */
+function render(){
+  layer.clearLayers();
+  if(mode==="coop") renderCoop();
+  else if(mode==="route") renderRoute();
+  else renderKids();
+  renderLegend();
+}
+function renderCoop(){
+  list("place").forEach(function(p){
+    var st=p.kind==="landmark"?"land":(p.status||"candidate");
+    if(p.kind!=="landmark" && !fCoop[p.status]) return;
+    var col=SCOL[st]||SCOL.candidate;
+    var m=L.marker([p.lat,p.lng],{icon:pinIcon(col, KIND_ICON[p.kind]||"")}).addTo(layer);
+    m.on("click",function(){ showPlace(p); });
+  });
+}
+function renderRoute(){
+  var groups=list("group");
+  groups.forEach(function(g){
+    if(routeShow[g.id]===false) return;
+    var pts=[];
+    (g.stops||[]).forEach(function(pid,i){
+      var p=getPlace(pid); if(!p) return;
+      pts.push([p.lat,p.lng]);
+      var m=L.marker([p.lat,p.lng],{icon:stopIcon(g.color||"#e8384f", i+1)}).addTo(layer);
+      m.on("click",function(){ showPlace(p, g); });
+    });
+    if(pts.length>1) L.polyline(pts,{color:g.color||"#e8384f",weight:5,opacity:.85,dashArray:"1,9",lineCap:"round"}).addTo(layer);
+  });
+}
+function renderKids(){
+  list("discovery").forEach(function(d){
+    if(!fKids[d.type]) return;
+    if(fKids.group!=="all" && d.groupId!==fKids.group) return;
+    var t=KTYPE[d.type]||KTYPE.like;
+    var m=L.marker([d.lat,d.lng],{icon:kidIcon(t.c,t.e)}).addTo(layer);
+    m.on("click",function(){ showDiscovery(d); });
+  });
+}
+
+/* 凡例 */
+function renderLegend(){
+  var el=document.getElementById("legend"), h="";
+  if(mode==="coop"){
+    h='<h4>協力の度合い</h4>'+
+      row(SCOL.visit,"当日訪問OK")+row(SCOL.flyer,"ビラ掲示・設置OK")+
+      row(SCOL.nego,"交渉中")+row(SCOL.candidate,"候補・未打診")+row(SCOL.land,"集合・解散");
+  } else if(mode==="route"){
+    h='<h4>グループ</h4>'+list("group").map(function(g){return row(g.color||"#e8384f", g.name);}).join("")||"";
+    h+='<div class="note" style="margin-top:4px">数字＝回る順</div>';
+  } else {
+    h='<h4>子どもの発見</h4>'+rowE("❤️","すき")+rowE("⚠️","あぶない")+rowE("⭐","ワクワク");
+  }
+  el.innerHTML=h;
+  function row(c,t){return '<div class="row"><span class="dot" style="background:'+c+'"></span>'+t+'</div>';}
+  function rowE(e,t){return '<div class="row"><span style="width:16px;text-align:center">'+e+'</span>'+t+'</div>';}
+}
+
+/* ====================== モード切替 ====================== */
+function setMode(m){
+  mode=m; addMode=null; routeEditGroup=null; hideAddbar();
+  Array.prototype.forEach.call(document.querySelectorAll(".tab"),function(t){ t.classList.toggle("active",t.dataset.mode===m); });
+  render(); closeSheet();
+}
+document.getElementById("tabs").addEventListener("click",function(e){ var t=e.target.closest(".tab"); if(t) setMode(t.dataset.mode); });
+
+/* ====================== 情報シート ====================== */
+var sheet=document.getElementById("sheet"), sheetBody=document.getElementById("sheetBody"), sheetTitle=document.getElementById("sheetTitle");
+function openSheet(title,html){ sheetTitle.textContent=title; sheetBody.innerHTML=html; sheet.classList.add("show"); }
+function closeSheet(){ sheet.classList.remove("show"); }
+document.getElementById("sheetClose").addEventListener("click",closeSheet);
+
+function esc(s){ return (s==null?"":String(s)).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];}); }
+
+function showPlace(p, group){
+  var st=p.kind==="landmark"?null:(STATUS[p.status]||STATUS.candidate);
+  var h="";
+  if(st) h+='<span class="badge" style="background:'+SCOL[p.status]+'">'+st.t+'</span> ';
+  if(p.kind==="landmark") h+='<span class="badge" style="background:'+SCOL.land+'">集合・解散</span> ';
+  h+='<div class="kv" style="margin-top:10px"><span class="k">住所</span><span>'+esc(p.addr||"（未入力）")+'</span></div>';
+  if(p.kind!=="landmark"){
+    h+='<div class="kv"><span class="k">協力</span><span>'+
+       (p.visit?'✅ 当日訪問':'▫️ 訪問なし')+' ／ '+(p.flyer?'✅ ビラ掲示':'▫️ ビラなし')+'</span></div>';
+  }
+  if(group) h+='<div class="kv"><span class="k">ルート</span><span style="color:'+(group.color)+';font-weight:800">'+esc(group.name)+'</span></div>';
+  if(p.note) h+='<div class="kv"><span class="k">メモ</span><span>'+esc(p.note)+'</span></div>';
+  if(canEdit && p.kind!=="landmark"){
+    h+='<div class="btnrow"><button class="btn primary" id="editPlace">このお店を編集</button>'+
+       '<button class="btn warn" id="delPlace">削除</button></div>';
+  }
+  openSheet(p.name, h);
+  var ep=document.getElementById("editPlace"); if(ep) ep.onclick=function(){ placeForm(p); };
+  var dp=document.getElementById("delPlace"); if(dp) dp.onclick=function(){ if(confirm("「"+p.name+"」を削除しますか？")){ upsert("place",p.id,store[p.id].data,true); closeSheet(); } };
+}
+
+function showDiscovery(d){
+  var t=KTYPE[d.type]||KTYPE.like; var g=d.groupId?(store[d.groupId]&&store[d.groupId].data.name):"";
+  var h='<span class="badge" style="background:'+t.c+'">'+t.e+' '+t.t+'</span>';
+  h+='<div class="kv" style="margin-top:10px"><span class="k">コメント</span><span>'+esc(d.comment||"（なし）")+'</span></div>';
+  if(g) h+='<div class="kv"><span class="k">グループ</span><span>'+esc(g)+'</span></div>';
+  if(d.by) h+='<div class="kv"><span class="k">記録者</span><span>'+esc(d.by)+'</span></div>';
+  if(canEdit){ h+='<div class="btnrow"><button class="btn warn" id="delDisc">削除</button></div>'; }
+  openSheet("子どもの発見", h);
+  var dd=document.getElementById("delDisc"); if(dd) dd.onclick=function(){ if(confirm("この発見を削除しますか？")){ upsert("discovery",d.id,store[d.id].data,true); closeSheet(); } };
+}
+
+/* ====================== 追加・編集フォーム ====================== */
+function needLogin(){ openLogin(); }
+function placeForm(p){
+  p=p||{}; var isNew=!p.id;
+  var h='';
+  h+='<label class="fld">お店の名前</label><input type="text" id="f_name" value="'+esc(p.name||"")+'">';
+  h+='<label class="fld">種類</label><select id="f_kind">'+
+     opt("bakery","パン屋",p.kind)+opt("cafe","カフェ",p.kind)+opt("other","その他",p.kind)+'</select>';
+  h+='<label class="fld">住所</label><input type="text" id="f_addr" value="'+esc(p.addr||"")+'">';
+  h+='<label class="fld">協力の度合い</label><select id="f_status">'+
+     opt("visit","当日訪問OK",p.status)+opt("flyer","ビラ掲示・設置OK",p.status)+
+     opt("nego","交渉中",p.status)+opt("candidate","候補・未打診",p.status)+'</select>';
+  h+='<div class="chips" style="margin-top:10px">'+
+     '<label class="chip"><input type="checkbox" id="f_visit" '+(p.visit?"checked":"")+'> 当日訪問に協力</label>'+
+     '<label class="chip"><input type="checkbox" id="f_flyer" '+(p.flyer?"checked":"")+'> ビラ掲示に協力</label></div>';
+  h+='<label class="fld">メモ</label><textarea id="f_note">'+esc(p.note||"")+'</textarea>';
+  h+='<div class="hint">保存すると、この位置にピンが立ちます。位置はピンをドラッグでも直せます（編集時）。</div>';
+  h+='<div class="btnrow"><button class="btn ghost" id="f_cancel">やめる</button><button class="btn primary" id="f_save">保存</button></div>';
+  openSheet(isNew?"お店を追加":"お店を編集", h);
+  document.getElementById("f_cancel").onclick=function(){ isNew?closeSheet():showPlace(p); };
+  document.getElementById("f_save").onclick=function(){
+    var name=document.getElementById("f_name").value.trim(); if(!name){ alert("名前を入れてください"); return; }
+    var data={ name:name, kind:document.getElementById("f_kind").value, addr:document.getElementById("f_addr").value.trim(),
+      status:document.getElementById("f_status").value, visit:document.getElementById("f_visit").checked,
+      flyer:document.getElementById("f_flyer").checked, note:document.getElementById("f_note").value.trim(),
+      lat:p.lat, lng:p.lng };
+    var id=p.id||("p-"+Date.now().toString(36));
+    upsert("place",id,data,false); closeSheet();
+  };
+  function opt(v,t,cur){ return '<option value="'+v+'"'+(cur===v?" selected":"")+'>'+t+'</option>'; }
+}
+
+var newPlaceLatLng=null;
+function startAddPlace(){ if(!canEdit){ needLogin(); return; } addMode="place"; showAddbar("地図をタップして、お店の場所を決めてください"); }
+function startAddDiscovery(){ if(!canEdit){ needLogin(); return; } addMode="discovery"; showAddbar("地図をタップして、発見した場所を決めてください"); }
+
+map.on("click",function(e){
+  if(addMode==="place"){ addMode=null; hideAddbar(); var ll=e.latlng; placeFormAt(ll.lat,ll.lng); }
+  else if(addMode==="discovery"){ addMode=null; hideAddbar(); discoveryFormAt(e.latlng.lat,e.latlng.lng); }
+  else if(mode==="route" && routeEditGroup){ /* ルート編集中はタップ無効（ピンから追加） */ }
+});
+function placeFormAt(lat,lng){ placeForm({lat:lat,lng:lng}); }
+function discoveryFormAt(lat,lng){
+  var gs=list("group");
+  var h='<label class="fld">どんな発見？</label>'+
+    '<div class="typebtns" id="dtype">'+
+    '<button data-t="like" class="sel"><span class="e">❤️</span>すき</button>'+
+    '<button data-t="danger"><span class="e">⚠️</span>あぶない</button>'+
+    '<button data-t="wakuwaku"><span class="e">⭐</span>ワクワク</button></div>';
+  h+='<label class="fld">コメント（子どもの言葉そのままでOK）</label><textarea id="d_comment" placeholder="例：おはなが きれいだった"></textarea>';
+  h+='<label class="fld">グループ</label><select id="d_group">'+gs.map(function(g){return '<option value="'+g.id+'">'+esc(g.name)+'</option>';}).join("")+'<option value="">（なし）</option></select>';
+  h+='<div class="btnrow"><button class="btn ghost" id="d_cancel">やめる</button><button class="btn primary" id="d_save">記録する</button></div>';
+  openSheet("発見を記録", h);
+  var sel="like";
+  document.getElementById("dtype").addEventListener("click",function(e){ var b=e.target.closest("button"); if(!b)return;
+    sel=b.dataset.t; Array.prototype.forEach.call(this.children,function(c){c.classList.toggle("sel",c===b);}); });
+  document.getElementById("d_cancel").onclick=closeSheet;
+  document.getElementById("d_save").onclick=function(){
+    var data={ type:sel, lat:lat, lng:lng, comment:document.getElementById("d_comment").value.trim(),
+      groupId:document.getElementById("d_group").value, by:operator||"匿名", ts:Date.now() };
+    upsert("discovery","d-"+Date.now().toString(36),data,false); closeSheet();
+  };
+}
+
+/* ====================== フィルタ / ルート編集 パネル ====================== */
+document.getElementById("filterFab").addEventListener("click",function(){
+  if(mode==="coop") coopFilterPanel();
+  else if(mode==="route") routePanel();
+  else kidsFilterPanel();
+});
+function coopFilterPanel(){
+  var h='<p class="note">表示する協力度を選べます。</p><div class="chips" id="cf">'+
+    Object.keys(STATUS).map(function(k){return '<button class="chip '+(fCoop[k]?"":"off")+'" data-k="'+k+'"><span class="sw" style="background:'+SCOL[k]+'"></span>'+STATUS[k].t+'</button>';}).join("")+'</div>';
+  if(canEdit) h+='<div class="btnrow"><button class="btn primary" id="addPlaceBtn">＋ お店を追加</button></div>';
+  else h+='<div class="hint">追加・編集するには、右上の「🔑 合言葉」でログインしてください。</div>';
+  openSheet("協力店を絞り込む", h);
+  document.getElementById("cf").addEventListener("click",function(e){ var b=e.target.closest(".chip"); if(!b)return;
+    fCoop[b.dataset.k]=!fCoop[b.dataset.k]; b.classList.toggle("off"); render(); });
+  var ab=document.getElementById("addPlaceBtn"); if(ab) ab.onclick=function(){ closeSheet(); startAddPlace(); };
+}
+function kidsFilterPanel(){
+  var gs=list("group");
+  var h='<p class="note">表示する発見の種類とグループを選べます。</p><div class="chips" id="kf">'+
+    Object.keys(KTYPE).map(function(k){return '<button class="chip '+(fKids[k]?"":"off")+'" data-k="'+k+'">'+KTYPE[k].e+' '+KTYPE[k].t+'</button>';}).join("")+'</div>';
+  h+='<label class="fld">グループ</label><select id="kg"><option value="all">すべて</option>'+gs.map(function(g){return '<option value="'+g.id+'"'+(fKids.group===g.id?" selected":"")+'>'+esc(g.name)+'</option>';}).join("")+'</select>';
+  if(canEdit) h+='<div class="btnrow"><button class="btn primary" id="addDiscBtn">＋ 発見を記録（地図をタップ）</button></div>';
+  else h+='<div class="hint">記録するには、右上の「🔑 合言葉」でログインしてください。</div>';
+  openSheet("子ども地図を絞り込む", h);
+  document.getElementById("kf").addEventListener("click",function(e){ var b=e.target.closest(".chip"); if(!b)return;
+    fKids[b.dataset.k]=!fKids[b.dataset.k]; b.classList.toggle("off"); render(); });
+  document.getElementById("kg").addEventListener("change",function(){ fKids.group=this.value; render(); });
+  var ab=document.getElementById("addDiscBtn"); if(ab) ab.onclick=function(){ closeSheet(); startAddDiscovery(); };
+}
+function routePanel(){
+  var gs=list("group");
+  var h='<p class="note">グループごとに、回る順番を組めます。表示のON/OFFも切替できます。</p>';
+  h+='<div class="chips" id="rtoggle">'+gs.map(function(g){ var on=routeShow[g.id]!==false;
+    return '<button class="chip '+(on?"":"off")+'" data-g="'+g.id+'"><span class="sw" style="background:'+g.color+'"></span>'+esc(g.name)+'</button>';}).join("")+'</div>';
+  if(canEdit){
+    h+='<label class="fld">編集するグループ</label><select id="reg"><option value="">（選ぶ）</option>'+
+       gs.map(function(g){return '<option value="'+g.id+'">'+esc(g.name)+'</option>';}).join("")+'</select>';
+    h+='<div id="rstops"></div>';
+    h+='<div class="hint">「順番を変える」は ↑↓、お店を外すは ✕。<b>お店を足す</b>は、下のボタンのあと地図のピンをタップ。<br>※スプレッドシートの group 行でもまとめて編集できます。</div>';
+  } else {
+    h+='<div class="hint">ルートを編集するには「🔑 合言葉」でログインしてください。見るだけなら切替で確認できます。</div>';
+  }
+  openSheet("ルートを設計する", h);
+  document.getElementById("rtoggle").addEventListener("click",function(e){ var b=e.target.closest(".chip"); if(!b)return;
+    var id=b.dataset.g; routeShow[id]=(routeShow[id]===false)?true:false; b.classList.toggle("off"); render(); });
+  var reg=document.getElementById("reg");
+  if(reg){ reg.addEventListener("change",function(){ routeEditGroup=this.value||null; drawStops(); }); drawStops(); }
+  function drawStops(){
+    var box=document.getElementById("rstops"); if(!box) return;
+    if(!routeEditGroup){ box.innerHTML=""; return; }
+    var g=store[routeEditGroup].data, stops=g.stops||[];
+    var hh=stops.map(function(pid,i){ var p=getPlace(pid); var nm=p?p.name:"(不明)";
+      return '<div class="stoprow"><span class="n" style="background:'+g.color+'">'+(i+1)+'</span><span class="nm">'+esc(nm)+'</span>'+
+        '<button class="mv" data-act="up" data-i="'+i+'">↑</button><button class="mv" data-act="down" data-i="'+i+'">↓</button>'+
+        '<button class="mv" data-act="del" data-i="'+i+'">✕</button></div>'; }).join("");
+    hh+='<div class="btnrow"><button class="btn ghost" id="addStop">＋ お店を足す（地図のピンをタップ）</button></div>';
+    box.innerHTML=hh;
+    box.querySelectorAll(".mv").forEach(function(btn){ btn.onclick=function(){ moveStop(this.dataset.act, +this.dataset.i); }; });
+    document.getElementById("addStop").onclick=function(){ beginAddStop(); };
+  }
+  function moveStop(act,i){
+    var g=Object.assign({},store[routeEditGroup].data); var s=(g.stops||[]).slice();
+    if(act==="up"&&i>0){ var t=s[i-1];s[i-1]=s[i];s[i]=t; }
+    else if(act==="down"&&i<s.length-1){ var t2=s[i+1];s[i+1]=s[i];s[i]=t2; }
+    else if(act==="del"){ s.splice(i,1); }
+    g.stops=s; upsert("group",routeEditGroup,g,false); drawStops();
+  }
+  function beginAddStop(){
+    showAddbar("追加したいお店のピンをタップ");
+    var handler=function(p){ var g=Object.assign({},store[routeEditGroup].data); g.stops=(g.stops||[]).concat([p.id]);
+      upsert("group",routeEditGroup,g,false); hideAddbar(); routeTapHandler=null; routePanel(); /* 再描画 */ };
+    routeTapHandler=handler;
+  }
+}
+var routeTapHandler=null;
+// ルート編集中にピンをタップしたら stop 追加（showPlace を乗っ取る代わりにフラグ）
+var _showPlace=showPlace;
+showPlace=function(p,g){ if(mode==="route" && routeTapHandler){ routeTapHandler(p); return; } _showPlace(p,g); };
+
+/* ====================== 追加帯・同期トースト ====================== */
+function showAddbar(txt){ var a=document.getElementById("addbar"); a.innerHTML=txt+'<button id="cancelAdd">やめる</button>'; a.classList.add("show");
+  document.getElementById("cancelAdd").onclick=function(){ addMode=null; routeTapHandler=null; hideAddbar(); }; }
+function hideAddbar(){ document.getElementById("addbar").classList.remove("show"); }
+var pillT=null;
+function flash(msg){ var p=document.getElementById("syncpill"); p.textContent=msg; p.classList.add("show");
+  clearTimeout(pillT); pillT=setTimeout(function(){p.classList.remove("show");},1800); }
+
+/* ====================== 現在地 ====================== */
+var meMarker=null;
+document.getElementById("locFab").addEventListener("click",function(){
+  if(!navigator.geolocation){ alert("この端末では現在地を使えません"); return; }
+  navigator.geolocation.getCurrentPosition(function(pos){
+    var ll=[pos.coords.latitude,pos.coords.longitude];
+    if(meMarker) map.removeLayer(meMarker);
+    meMarker=L.circleMarker(ll,{radius:8,color:"#1769e0",weight:3,fillColor:"#4a90ff",fillOpacity:.9}).addTo(map);
+    map.setView(ll, Math.max(map.getZoom(),17));
+  },function(){ alert("現在地を取得できませんでした"); },{enableHighAccuracy:true,timeout:8000});
+});
+
+/* ====================== ログインUI ====================== */
+var loginModal=document.getElementById("loginModal");
+function openLogin(){ loginModal.classList.add("show"); document.getElementById("opName").value=operator||"";
+  document.getElementById("loginMsg").textContent=""; updateLoginUI();
+  if(!SHARED){ document.getElementById("opKey").value="（この端末だけモード）"; document.getElementById("opKey").disabled=true; }
+}
+function closeLogin(){ loginModal.classList.remove("show"); }
+document.getElementById("loginBtn").addEventListener("click",openLogin);
+document.getElementById("loginCancel").addEventListener("click",closeLogin);
+document.getElementById("loginGo").addEventListener("click",function(){
+  var name=document.getElementById("opName").value.trim();
+  var key=document.getElementById("opKey").value.trim();
+  document.getElementById("loginMsg").textContent="確認中…";
+  login(name,key).then(function(res){
+    if(res.ok){ closeLogin(); updateLoginUI(); flash(res.local?"この端末だけで編集できます":"ログインしました"); setMode(mode); }
+    else { document.getElementById("loginMsg").textContent = res.error==="key"?"合言葉が違います":(res.error==="nokey"?"サーバー側で合言葉が未設定です":"ログインできませんでした"); }
+  });
+});
+document.getElementById("logoutBtn").addEventListener("click",function(){ logout(); closeLogin(); flash("ログアウトしました"); });
+function updateLoginUI(){
+  var b=document.getElementById("loginBtn");
+  b.classList.toggle("on",canEdit);
+  b.innerHTML=canEdit?("👤 "+esc(operator||"編集中")):"🔑 合言葉";
+  document.getElementById("logoutRow").style.display=canEdit?"block":"none";
+  document.getElementById("loginGo").style.display=canEdit?"none":"block";
+}
+
+/* ====================== 起動 ====================== */
+recFromSeed(); loadLocal(); updateLoginUI(); render();
+if(SHARED){
+  // 保存済みの合言葉があれば自動ログインを試す
+  if(teamKey){ serverCall({key:teamKey,action:"ping"}).then(function(res){ if(res&&res.ok){ canEdit=true; updateLoginUI(); } }).catch(function(){}); }
+  pullServer();
+  setInterval(pullServer, CFG.SYNC_INTERVAL_MS||30000);
+  window.addEventListener("focus",pullServer);
+  window.addEventListener("online",function(){ pullServer(); push(); });
+}
+// デバッグ用
+window.__M={map:map,store:store,render:render};
+})();
+</script>
+</body>
+</html>

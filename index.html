@@ -419,6 +419,7 @@ var addMode=null;        // "place" | "discovery" | null
 var activePlan=null;     // 描く／編集中のプラン(=group)id
 var drawMode=false;      // 地図に手描き中か
 var drawing=false, drawPts=[], drawLine=null, drawStartId=null; // ドラッグ描画の一時状態
+var drawPan=false;       // 描く間に地図移動/ズームへ切替中か（✋動かすモード）
 
 // 当日の訪問先（インタビュー可＝status:"visit"）の place id 一覧
 function visitPlaceIds(){ return list("place").filter(function(p){ return p.kind!=="landmark" && p.status==="visit"; }).map(function(p){return p.id;}); }
@@ -515,6 +516,28 @@ function legPath(A,B){
       return { road:true, pts:[[A.lat,A.lng]].concat(seg.path).concat([[B.lat,B.lng]]) }; } }
   return { road:false, pts:[[A.lat,A.lng],[B.lat,B.lng]] };
 }
+// 施設A→(なぞった中間点guide…)→施設B を「道なり」で結ぶ連続座標列。
+// ヒゲ対策：中間点guideは“A*の通過目標”としてのみ使い、描画頂点には道路ノードだけを出す
+//（off-roadの中間点を線の頂点に出さない＝横棒＝ヒゲが出ない）。施設端点だけ道路へ接続。
+function roadFollow(A,guide,B){
+  var way=[[A.lat,A.lng]];
+  (guide||[]).forEach(function(v){ way.push([v[0],v[1]]); });
+  way.push([B.lat,B.lng]);
+  if(!ROAD) return way;  // 道路網が無ければ従来どおり直線
+  function push(out,p){ var l=out[out.length-1]; if(!l||l[0]!==p[0]||l[1]!==p[1]) out.push(p); }
+  var out=[[A.lat,A.lng]];
+  for(var i=0;i<way.length-1;i++){
+    var s=way[i], e=way[i+1], straight=havKm(s[0],s[1],e[0],e[1]);
+    var seg=ROAD.path(s,e);
+    if(seg && seg.path.length>1 && seg.km>0 && seg.km<=straight*3.5+0.3){
+      for(var k=0;k<seg.path.length;k++) push(out,seg.path[k]);   // 道路ノードのみ
+    } else {
+      push(out,e);   // この小区間は道路化できない→端点を直線で
+    }
+  }
+  push(out,[B.lat,B.lng]);
+  return out;
+}
 
 /* ====================== 描画 ====================== */
 function render(){
@@ -545,11 +568,10 @@ function endGlowIcon(col){ return L.divIcon({className:"",html:'<div class="glow
 function drawPlanLine(g){
   var col=g.color||"#e8384f", vias=g.vias||{};
   var stops=[]; (g.stops||[]).forEach(function(pid){ var p=getPlace(pid); if(p) stops.push(p); });
-  // 区間ごとに「施設→(なぞった中間点)→施設」を直線で結ぶ（道路スナップはしない＝ヒゲが出ない）
+  // 区間ごとに「施設→(なぞった中間点を目標に)→施設」を道なり(roadFollow)で結ぶ。
+  // 道路ノードのみ頂点に出すのでヒゲ（横棒）は出ない。
   for(var i=0;i<stops.length-1;i++){ var key=stops[i].id+">"+stops[i+1].id;
-    var pts=[[stops[i].lat,stops[i].lng]];
-    (vias[key]||[]).forEach(function(v){ pts.push([v[0],v[1]]); });
-    pts.push([stops[i+1].lat,stops[i+1].lng]);
+    var pts=roadFollow(stops[i], vias[key]||[], stops[i+1]);
     L.polyline(pts,{color:"#fff",weight:8,opacity:.9,lineCap:"round",lineJoin:"round"}).addTo(layer);
     L.polyline(pts,{color:col,weight:5,opacity:.95,lineCap:"round",lineJoin:"round"}).addTo(layer);
   }
@@ -722,22 +744,39 @@ map.on("click",function(e){
 /* === 手描きでルート（プラン）を作る：施設→施設へドラッグ、道路に沿わせて記録 === */
 function enterDraw(planId){
   if(!canEdit){ needLogin(); return; }
-  activePlan=planId; drawMode=true; routeShow[planId]=true;
-  map.dragging.disable(); if(map.touchZoom) map.touchZoom.disable();  // 描く間は地図移動を止める（なぞり＝描画に専念）
-  map.getContainer().style.touchAction="none"; map.getContainer().style.cursor="crosshair";
+  activePlan=planId; drawMode=true; drawPan=false; routeShow[planId]=true;
+  map.getContainer().style.touchAction="none";
+  applyDrawInteraction();          // ✏️描くモードで開始（地図固定・なぞり描画）
   closeSheet(); showDrawBar(); render();
 }
+// 描く間の地図操作の有効/無効を切り替える。ズーム（ピンチ・ホイール・＋/−）は常に有効。
+function applyDrawInteraction(){
+  if(map.touchZoom) map.touchZoom.enable();        // 二本指ピンチズーム
+  if(map.scrollWheelZoom) map.scrollWheelZoom.enable();
+  if(map.doubleClickZoom) map.doubleClickZoom.enable();
+  var mc=map.getContainer();
+  if(drawPan){ map.dragging.enable(); mc.style.cursor="grab"; }       // ✋動かす：ドラッグで移動
+  else { map.dragging.disable(); mc.style.cursor="crosshair"; }       // ✏️描く：指で線を引く
+}
 function exitDraw(silent){
-  cancelStroke(); drawMode=false;
+  cancelStroke(); drawMode=false; drawPan=false;
   map.dragging.enable(); if(map.touchZoom) map.touchZoom.enable();
   var mc=map.getContainer(); mc.style.touchAction=""; mc.style.cursor="";
   hideAddbar(); render(); if(!silent) routePanel();
 }
+function toggleDrawPan(){
+  drawPan=!drawPan; cancelStroke(); applyDrawInteraction();
+  var b=document.getElementById("drawPanBtn"), h=document.getElementById("drawHint");
+  if(drawPan){ if(b){b.textContent="✏️ 描くにもどる"; b.classList.add("ok");} if(h) h.textContent="✋ 地図を動かす/ズーム中。線を引くときは「✏️ 描くにもどる」を押す。"; }
+  else { if(b){b.textContent="✋ 動かす"; b.classList.remove("ok");} if(h) h.textContent="✏️ 施設→施設を指でなぞる＝1区間。二本指でズーム/移動、＋/−でも拡大縮小。"; }
+}
 function showDrawBar(){
   var a=document.getElementById("addbar");
-  a.innerHTML='<span>✏️ 施設から施設へ指でなぞる＝1区間。光る施設が続きの開始点（描く間、地図は固定）。</span>'+
+  a.innerHTML='<span id="drawHint">✏️ 施設→施設を指でなぞる＝1区間。二本指でズーム/移動、＋/−でも拡大縮小。</span>'+
+    '<button id="drawPanBtn">✋ 動かす</button>'+
     '<button class="ok" id="drawUndo">ひとつ戻す</button><button id="drawDone">完了</button>';
   a.classList.add("show");
+  document.getElementById("drawPanBtn").onclick=toggleDrawPan;
   document.getElementById("drawUndo").onclick=undoSeg;
   document.getElementById("drawDone").onclick=function(){ exitDraw(false); };
 }
@@ -746,6 +785,8 @@ function evXY(ev){ var t=(ev.touches&&ev.touches[0])||(ev.changedTouches&&ev.cha
 function strokePt(ev){ var r=map.getContainer().getBoundingClientRect(), p=evXY(ev); return L.point(p.x-r.left, p.y-r.top); }
 function onDrawDown(ev){
   if(!drawMode || drawing) return;
+  if(drawPan) return;                                          // ✋動かすモード中は描かない（Leafletのpanへ）
+  if(ev.touches && ev.touches.length>=2) return;               // 二本指＝ピンチズーム/移動はLeafletへ通す
   if(ev.type==="mousedown" && ev.button!==0) return;
   if(ev.target && ev.target.closest && ev.target.closest(".leaflet-control")) return; // ズーム等は通常動作
   var np=nearestPlaceToPoint(strokePt(ev),34);
@@ -756,7 +797,9 @@ function onDrawDown(ev){
   drawLine=L.polyline(drawPts,{color:planColor(activePlan),weight:5,opacity:.85,dashArray:"4,6",lineCap:"round"}).addTo(map);
   ev.preventDefault(); ev.stopPropagation();
 }
-function onDrawMove(ev){ if(!drawing) return; var ll=map.containerPointToLatLng(strokePt(ev)); drawPts.push([ll.lat,ll.lng]); drawLine.setLatLngs(drawPts); ev.preventDefault(); ev.stopPropagation(); }
+function onDrawMove(ev){ if(!drawing) return;
+  if(ev.touches && ev.touches.length>=2){ cancelStroke(); render(); return; }  // 途中で二本指→描画中止しズームへ
+  var ll=map.containerPointToLatLng(strokePt(ev)); drawPts.push([ll.lat,ll.lng]); drawLine.setLatLngs(drawPts); ev.preventDefault(); ev.stopPropagation(); }
 function onDrawUp(ev){
   if(!drawing) return;
   var endP=nearestPlaceToPoint(strokePt(ev),34), pts=drawPts.slice(), fromId=drawStartId;
@@ -882,7 +925,7 @@ function routePanel(){
       hh+='<label class="fld">今の道順（'+stops.length+'施設）</label><div class="stoplist">'+stops.map(function(pid,i){ var p=getPlace(pid); var isHub=p&&p.kind==="landmark";
         return '<div class="stoprow"><span class="n" style="background:'+g.color+'">'+(isHub?"🏁":(i+1))+'</span><span class="nm">'+esc(p?p.name:"(不明)")+'</span></div>'; }).join("")+'</div>';
     } else hh+='<div class="hint">まだ空です。「地図に描く」を押し、施設から別の施設へ指でなぞってください。</div>';
-    hh+='<div class="hint">なぞった向きに沿って、ヒゲの出ないスッキリした直線で結ばれ、通った施設がこの順で記録されます。間違えたら描く画面の「ひとつ戻す」。名前はスプレッドシートの group 行でも変えられます。</div>';
+    hh+='<div class="hint">なぞった向きに沿って、ヒゲの出ないスッキリした<b>道なり（道路に沿った）</b>ルートで結ばれ、通った施設がこの順で記録されます。間違えたら描く画面の「ひとつ戻す」。名前はスプレッドシートの group 行でも変えられます。</div>';
     box.innerHTML=hh;
     document.getElementById("startDraw").onclick=function(){ enterDraw(activePlan); };
     var cp=document.getElementById("clearPlan"); if(cp) cp.onclick=function(){ if(confirm("このプランの道順を全部消しますか？")){ var g2=Object.assign({},store[activePlan].data); g2.stops=[]; g2.vias={}; upsert("group",activePlan,g2,false); drawEditUI(); render(); } };

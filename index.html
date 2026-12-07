@@ -765,14 +765,14 @@ function exitDraw(silent){
   hideAddbar(); render(); if(!silent) routePanel();
 }
 function toggleDrawPan(){
-  drawPan=!drawPan; cancelStroke(); applyDrawInteraction();
+  drawPan=!drawPan; pauseStroke(); applyDrawInteraction();   // 描きかけは消さず一時停止
   var b=document.getElementById("drawPanBtn"), h=document.getElementById("drawHint");
   if(drawPan){ if(b){b.textContent="✏️ 描くにもどる"; b.classList.add("ok");} if(h) h.textContent="✋ 地図を動かす/ズーム中。線を引くときは「✏️ 描くにもどる」を押す。"; }
-  else { if(b){b.textContent="✋ 動かす"; b.classList.remove("ok");} if(h) h.textContent="✏️ 施設→施設を指でなぞる＝1区間。二本指でズーム/移動、＋/−でも拡大縮小。"; }
+  else { if(b){b.textContent="✋ 動かす"; b.classList.remove("ok");} if(h) h.textContent="✏️ 施設→施設を指でなぞる＝1区間。途中で離してもOK（消えません）→続きをなぞり、施設で離すと記録。"; }
 }
 function showDrawBar(){
   var a=document.getElementById("addbar");
-  a.innerHTML='<span id="drawHint">✏️ 施設→施設を指でなぞる＝1区間。二本指でズーム/移動、＋/−でも拡大縮小。</span>'+
+  a.innerHTML='<span id="drawHint">✏️ 施設→施設を指でなぞる＝1区間。途中で離してもOK（消えません）→地図を動かして続きをなぞり、施設で離すと記録。</span>'+
     '<button id="drawPanBtn">✋ 動かす</button>'+
     '<button class="ok" id="drawUndo">ひとつ戻す</button><button id="drawDone">完了</button>';
   a.classList.add("show");
@@ -781,6 +781,9 @@ function showDrawBar(){
   document.getElementById("drawDone").onclick=function(){ exitDraw(false); };
 }
 function cancelStroke(){ if(drawLine){ map.removeLayer(drawLine); drawLine=null; } drawing=false; drawPts=[]; drawStartId=null; }
+// 指を離すが“描きかけ”は消さない＝一時停止（地図移動後に続きから再開できる）
+function pauseStroke(){ drawing=false; }
+function hasPending(){ return drawStartId!=null && drawPts.length>0; }
 function evXY(ev){ var t=(ev.touches&&ev.touches[0])||(ev.changedTouches&&ev.changedTouches[0]); return t?{x:t.clientX,y:t.clientY}:{x:ev.clientX,y:ev.clientY}; }
 function strokePt(ev){ var r=map.getContainer().getBoundingClientRect(), p=evXY(ev); return L.point(p.x-r.left, p.y-r.top); }
 function onDrawDown(ev){
@@ -789,8 +792,9 @@ function onDrawDown(ev){
   if(ev.touches && ev.touches.length>=2) return;               // 二本指＝ピンチズーム/移動はLeafletへ通す
   if(ev.type==="mousedown" && ev.button!==0) return;
   if(ev.target && ev.target.closest && ev.target.closest(".leaflet-control")) return; // ズーム等は通常動作
+  if(hasPending()){ drawing=true; ev.preventDefault(); ev.stopPropagation(); return; } // 描きかけの続きから再開（施設上でなくてOK）
   var np=nearestPlaceToPoint(strokePt(ev),34);
-  if(!np) return;  // 施設の近くでなければ何もしない（描く間は地図は固定）
+  if(!np) return;  // 新規は施設の近くから（描きかけが無いとき）
   var stops=(store[activePlan].data.stops)||[];
   if(stops.length && np.id!==stops[stops.length-1]){ var pe=getPlace(stops[stops.length-1]); flash("続きは「"+(pe?pe.name:"")+"」から描いてください"); return; }
   drawing=true; drawStartId=np.id; drawPts=[[np.lat,np.lng]];
@@ -798,14 +802,17 @@ function onDrawDown(ev){
   ev.preventDefault(); ev.stopPropagation();
 }
 function onDrawMove(ev){ if(!drawing) return;
-  if(ev.touches && ev.touches.length>=2){ cancelStroke(); render(); return; }  // 途中で二本指→描画中止しズームへ
+  if(ev.touches && ev.touches.length>=2){ pauseStroke(); return; }  // 途中で二本指→一時停止してズームへ（描きかけは残す）
   var ll=map.containerPointToLatLng(strokePt(ev)); drawPts.push([ll.lat,ll.lng]); drawLine.setLatLngs(drawPts); ev.preventDefault(); ev.stopPropagation(); }
 function onDrawUp(ev){
   if(!drawing) return;
-  var endP=nearestPlaceToPoint(strokePt(ev),34), pts=drawPts.slice(), fromId=drawStartId;
-  cancelStroke();
-  if(!endP || endP.id===fromId){ flash("施設の上で離してください"); render(); return; }
-  finalizeSeg(fromId, endP.id, pts);
+  var endP=nearestPlaceToPoint(strokePt(ev),34), fromId=drawStartId;
+  if(endP && endP.id!==fromId){          // 別の施設で離した＝1区間を確定
+    var pts=drawPts.slice(); cancelStroke(); finalizeSeg(fromId, endP.id, pts); return;
+  }
+  // 施設の上でない／同じ施設＝描きかけのまま一時停止（消さない）。地図を動かして続きをなぞれる。
+  pauseStroke();
+  flash("ここまで保存。地図を動かしてOK。続きをなぞって、別の施設で離すと記録。");
 }
 function finalizeSeg(fromId,toId,pts){
   var g=Object.assign({},store[activePlan].data), stops=(g.stops||[]).slice();
@@ -816,6 +823,7 @@ function finalizeSeg(fromId,toId,pts){
   var a=getPlace(fromId),b=getPlace(toId); flash("区間を記録："+(a?a.name:"")+"→"+(b?b.name:""));
 }
 function undoSeg(){
+  if(hasPending()){ cancelStroke(); render(); flash("描きかけを消しました"); return; } // まず途中の線を取り消す
   if(!activePlan||!store[activePlan]) return;
   var g=Object.assign({},store[activePlan].data), stops=(g.stops||[]).slice();
   if(stops.length<2){ g.stops=[]; g.vias={}; upsert("group",activePlan,g,false); flash("空にしました"); return; }

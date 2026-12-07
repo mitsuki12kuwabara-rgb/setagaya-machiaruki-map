@@ -431,12 +431,33 @@ function planColor(id){ var r=store[id]; return (r&&r.data&&r.data.color)||"#e83
 function nearestPlaceToPoint(cpt,maxPx){ var best=null,bd=maxPx*maxPx;
   connectablePlaces().forEach(function(p){ var q=map.latLngToContainerPoint([p.lat,p.lng]); var dx=q.x-cpt.x,dy=q.y-cpt.y,d=dx*dx+dy*dy; if(d<bd){bd=d;best=p;} });
   return best; }
-// なぞった軌跡を距離で間引いて中間点だけ返す（端点は施設なので除外）
-function samplePath(latlngs){ var out=[],last=null,MIN=0.035;
-  for(var i=1;i<latlngs.length-1;i++){ var ll=latlngs[i];
-    if(!last||havKm(last[0],last[1],ll[0],ll[1])>=MIN){ out.push([ll[0],ll[1]]); last=ll; } }
-  if(out.length>18){ var step=Math.ceil(out.length/18),r=[]; for(var j=0;j<out.length;j+=step)r.push(out[j]); out=r; }
-  return out; }
+// 点と線分a-bの垂線距離（経度はcos補正した近似度）
+function perpDist(p,a,b){ var cl=Math.cos(a[0]*Math.PI/180);
+  var ax=a[1]*cl,ay=a[0], bx=b[1]*cl,by=b[0], px=p[1]*cl,py=p[0];
+  var dx=bx-ax,dy=by-ay, L2=dx*dx+dy*dy; if(L2===0) return Math.hypot(px-ax,py-ay);
+  var t=((px-ax)*dx+(py-ay)*dy)/L2; t=Math.max(0,Math.min(1,t));
+  return Math.hypot(px-(ax+t*dx), py-(ay+t*dy)); }
+// Douglas-Peucker：細かい手ブレを落として基本まっすぐに
+function simplifyDP(pts,tol){ if(pts.length<3) return pts.slice();
+  var keep=new Array(pts.length); keep[0]=keep[pts.length-1]=true;
+  (function rec(s,e){ var md=-1,idx=-1; for(var i=s+1;i<e;i++){ var d=perpDist(pts[i],pts[s],pts[e]); if(d>md){md=d;idx=i;} }
+    if(md>tol){ keep[idx]=true; rec(s,idx); rec(idx,e); } })(0,pts.length-1);
+  var out=[]; for(var i=0;i<pts.length;i++) if(keep[i]) out.push(pts[i]); return out; }
+// 鋭い折り返し（ヒゲ＝横棒の飛び出し）を落とす
+function dropSpikes(pts){ if(pts.length<3) return pts;
+  var out=[pts[0]];
+  for(var i=1;i<pts.length-1;i++){ var a=out[out.length-1],b=pts[i],c=pts[i+1];
+    var v1x=b[1]-a[1],v1y=b[0]-a[0], v2x=c[1]-b[1],v2y=c[0]-b[0];
+    var m1=Math.hypot(v1x,v1y),m2=Math.hypot(v2x,v2y), cos=(m1&&m2)?(v1x*v2x+v1y*v2y)/(m1*m2):1;
+    if(cos<-0.4) continue;   // ≒114°超の折り返しはヒゲとして捨てる
+    out.push(b); }
+  out.push(pts[pts.length-1]); return out; }
+// なぞった軌跡→基本まっすぐな中間点だけ返す（端点は施設なので除外）
+function samplePath(latlngs){ if(latlngs.length<=2) return [];
+  var simp=dropSpikes(simplifyDP(latlngs,0.00045));
+  var mid=simp.slice(1,-1).map(function(p){return [p[0],p[1]];});
+  if(mid.length>12){ var step=Math.ceil(mid.length/12),r=[]; for(var j=0;j<mid.length;j+=step)r.push(mid[j]); mid=r; }
+  return mid; }
 // stops に無い経由点キーを掃除（並べ替え・削除で区間が変わったとき）
 function pruneVias(g){
   if(!g.vias) return g; var s=g.stops||[], valid={};
@@ -524,8 +545,14 @@ function endGlowIcon(col){ return L.divIcon({className:"",html:'<div class="glow
 function drawPlanLine(g){
   var col=g.color||"#e8384f", vias=g.vias||{};
   var stops=[]; (g.stops||[]).forEach(function(pid){ var p=getPlace(pid); if(p) stops.push(p); });
+  // 区間ごとに「施設→(なぞった中間点)→施設」を直線で結ぶ（道路スナップはしない＝ヒゲが出ない）
   for(var i=0;i<stops.length-1;i++){ var key=stops[i].id+">"+stops[i+1].id;
-    legSubs(stops[i], stops[i+1], vias[key]).forEach(function(sub){ drawSub(sub,col); }); }
+    var pts=[[stops[i].lat,stops[i].lng]];
+    (vias[key]||[]).forEach(function(v){ pts.push([v[0],v[1]]); });
+    pts.push([stops[i+1].lat,stops[i+1].lng]);
+    L.polyline(pts,{color:"#fff",weight:8,opacity:.9,lineCap:"round",lineJoin:"round"}).addTo(layer);
+    L.polyline(pts,{color:col,weight:5,opacity:.95,lineCap:"round",lineJoin:"round"}).addTo(layer);
+  }
   stops.forEach(function(p,i){ var isHub=p.kind==="landmark";
     var m=L.marker([p.lat,p.lng],{icon:stopIcon(col, isHub?"🏁":(i+1)),zIndexOffset:isHub?600:400}).addTo(layer);
     if(!drawMode) m.on("click",function(){ showPlace(p,g); }); });
@@ -855,7 +882,7 @@ function routePanel(){
       hh+='<label class="fld">今の道順（'+stops.length+'施設）</label><div class="stoplist">'+stops.map(function(pid,i){ var p=getPlace(pid); var isHub=p&&p.kind==="landmark";
         return '<div class="stoprow"><span class="n" style="background:'+g.color+'">'+(isHub?"🏁":(i+1))+'</span><span class="nm">'+esc(p?p.name:"(不明)")+'</span></div>'; }).join("")+'</div>';
     } else hh+='<div class="hint">まだ空です。「地図に描く」を押し、施設から別の施設へ指でなぞってください。</div>';
-    hh+='<div class="hint">なぞると近くの道路に沿って線が引かれ、通った施設がこの順で記録されます。間違えたら描く画面の「ひとつ戻す」。名前はスプレッドシートの group 行でも変えられます。</div>';
+    hh+='<div class="hint">なぞった向きに沿って、ヒゲの出ないスッキリした直線で結ばれ、通った施設がこの順で記録されます。間違えたら描く画面の「ひとつ戻す」。名前はスプレッドシートの group 行でも変えられます。</div>';
     box.innerHTML=hh;
     document.getElementById("startDraw").onclick=function(){ enterDraw(activePlan); };
     var cp=document.getElementById("clearPlan"); if(cp) cp.onclick=function(){ if(confirm("このプランの道順を全部消しますか？")){ var g2=Object.assign({},store[activePlan].data); g2.stops=[]; g2.vias={}; upsert("group",activePlan,g2,false); drawEditUI(); render(); } };

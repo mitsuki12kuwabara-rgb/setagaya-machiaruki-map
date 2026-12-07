@@ -82,8 +82,9 @@ header{position:relative;z-index:800;background:var(--card);border-bottom:1px so
   border:2.5px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,.4)}
 .mk .num{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
   font-size:12px;font-weight:800;color:#fff;text-shadow:0 1px 1.5px rgba(0,0,0,.45)}
-/* 経由点（道の調整用・ドラッグで移動／タップで削除） */
-.via{width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.45);cursor:move}
+/* 描画中：続きの開始点を光らせるリング */
+.glow{width:30px;height:30px;border-radius:50%;animation:glowpulse 1.2s ease-out infinite}
+@keyframes glowpulse{0%{transform:scale(.6);opacity:.9}70%{transform:scale(1.5);opacity:0}100%{opacity:0}}
 .rstop{width:26px;height:26px;border-radius:50%;border:2.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);
   display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:13px}
 .kpin{width:34px;height:34px;border-radius:50%;border:2.5px solid #fff;box-shadow:0 2px 7px rgba(0,0,0,.35);
@@ -150,9 +151,42 @@ textarea{min-height:64px;resize:vertical}
   .modal .box{border-radius:18px}
   .legend{max-width:240px}
 }
+/* 地図下の出典表記は邪魔にならないよう最小サイズに */
+.leaflet-control-attribution{font-size:9px!important;line-height:1.25!important;background:rgba(255,255,255,.72)!important;
+  padding:0 4px!important;color:#6a7280!important;max-width:78vw}
+.leaflet-control-attribution a{color:#5a6370!important;font-weight:400!important;text-decoration:none}
+/* 起動イントロ（大アイコン→情報→地図へ） */
+#splash{position:fixed;inset:0;z-index:4000;background:radial-gradient(120% 90% at 50% 30%,#f1fbf4,#d6efdf);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:26px;
+  transition:opacity .5s ease}
+#splash.hide{opacity:0;pointer-events:none}
+#splash .sicon{width:116px;height:116px;filter:drop-shadow(0 6px 14px rgba(0,0,0,.18));animation:spop .6s cubic-bezier(.2,.9,.3,1.25) both}
+#splash h1{margin:0;font-size:22px;font-weight:900;color:#14532d;line-height:1.35;animation:sfade .5s .35s both}
+#splash .sinfo{font-size:13px;color:#2c6b43;line-height:1.75;background:rgba(255,255,255,.72);
+  border-radius:14px;padding:12px 18px;animation:sfade .5s .55s both}
+#splash .stap{font-size:11px;color:#4a8a63;animation:sfade .5s .9s both}
+@keyframes spop{0%{transform:scale(.4);opacity:0}100%{transform:scale(1);opacity:1}}
+@keyframes sfade{0%{transform:translateY(8px);opacity:0}100%{transform:translateY(0);opacity:1}}
 </style>
 </head>
 <body>
+<!-- 起動イントロ：大アイコン→必要情報→数秒で地図へ -->
+<div id="splash">
+  <img class="sicon" src="icon.svg" alt="">
+  <h1>サンタさんからのおねがい<br>まちあるき</h1>
+  <div class="sinfo">
+    世田谷区 まちあるきイベント<br>
+    2026年12月20日（土）13:30–16:30<br>
+    集合・解散：世田谷区役所 本庁舎1階
+  </div>
+  <div class="stap">タップではじめる</div>
+</div>
+<script>
+(function(){var s=document.getElementById("splash");if(!s)return;var done=false;
+  function hide(){if(done)return;done=true;s.classList.add("hide");setTimeout(function(){if(s.parentNode)s.parentNode.removeChild(s);},600);}
+  s.addEventListener("click",hide,{once:true});
+  setTimeout(hide,2800);})();
+</script>
 <div id="app">
   <header>
     <div class="htop">
@@ -382,14 +416,27 @@ var fCoop={visit:true,flyer:true,nego:true,candidate:true};
 var fKids={like:true,danger:true,wakuwaku:true,group:"all"};
 var routeShow={};        // groupId -> bool
 var addMode=null;        // "place" | "discovery" | null
-var routeEditGroup=null; // ルート編集中の groupId
-var viaEditLeg=null;     // 道を調整中の区間 {gid, fromId, toId} | null
-var viaLayer=null;       // 経由点の編集マーカー用レイヤ
+var activePlan=null;     // 描く／編集中のプラン(=group)id
+var drawMode=false;      // 地図に手描き中か
+var drawing=false, drawPts=[], drawLine=null, drawStartId=null; // ドラッグ描画の一時状態
 
 // 当日の訪問先（インタビュー可＝status:"visit"）の place id 一覧
 function visitPlaceIds(){ return list("place").filter(function(p){ return p.kind!=="landmark" && p.status==="visit"; }).map(function(p){return p.id;}); }
 // 集合・解散ランドマーク（区役所）。無ければ null
 function hubPlace(){ var a=list("place").filter(function(p){ return p.kind==="landmark"; }); return a.length?a[0]:null; }
+// ルートに使える施設＝訪問OK（インタビュー可）＋区役所
+function connectablePlaces(){ return list("place").filter(function(p){ return p.kind==="landmark" || p.status==="visit"; }); }
+function planColor(id){ var r=store[id]; return (r&&r.data&&r.data.color)||"#e8384f"; }
+// 画面座標にいちばん近い施設（maxPx以内）。無ければ null
+function nearestPlaceToPoint(cpt,maxPx){ var best=null,bd=maxPx*maxPx;
+  connectablePlaces().forEach(function(p){ var q=map.latLngToContainerPoint([p.lat,p.lng]); var dx=q.x-cpt.x,dy=q.y-cpt.y,d=dx*dx+dy*dy; if(d<bd){bd=d;best=p;} });
+  return best; }
+// なぞった軌跡を距離で間引いて中間点だけ返す（端点は施設なので除外）
+function samplePath(latlngs){ var out=[],last=null,MIN=0.035;
+  for(var i=1;i<latlngs.length-1;i++){ var ll=latlngs[i];
+    if(!last||havKm(last[0],last[1],ll[0],ll[1])>=MIN){ out.push([ll[0],ll[1]]); last=ll; } }
+  if(out.length>18){ var step=Math.ceil(out.length/18),r=[]; for(var j=0;j<out.length;j+=step)r.push(out[j]); out=r; }
+  return out; }
 // stops に無い経由点キーを掃除（並べ替え・削除で区間が変わったとき）
 function pruneVias(g){
   if(!g.vias) return g; var s=g.stops||[], valid={};
@@ -473,40 +520,33 @@ function drawSub(sub,col){
     L.polyline(sub.pts,{color:col,weight:4,opacity:.7,dashArray:"2,9",lineCap:"round"}).addTo(layer);
   }
 }
-function renderRoute(){
-  var groups=list("group");
-  groups.forEach(function(g){
-    if(routeShow[g.id]===false) return;
-    var col=g.color||"#e8384f", vias=g.vias||{};
-    var stops=[];
-    (g.stops||[]).forEach(function(pid){ var p=getPlace(pid); if(p) stops.push(p); });
-    // 区間ごとに：経由点があればそこを通り、各小区間を道なり（建物をよけて道路に沿う）で描画
-    for(var i=0;i<stops.length-1;i++){
-      var key=stops[i].id+">"+stops[i+1].id;
-      legSubs(stops[i], stops[i+1], vias[key]).forEach(function(sub){ drawSub(sub,col); });
-    }
-    // 番号ピン（回る順）
-    stops.forEach(function(p,i){
-      var isHub=p.kind==="landmark";
-      var m=L.marker([p.lat,p.lng],{icon:stopIcon(col, isHub?"🏁":(i+1)),zIndexOffset:isHub?600:0}).addTo(layer);
-      m.on("click",function(){ showPlace(p, g); });
-    });
-  });
-  // 道の調整中：経由点をドラッグ用マーカーで表示
-  drawViaHandles();
+function endGlowIcon(col){ return L.divIcon({className:"",html:'<div class="glow" style="box-shadow:0 0 0 3px '+col+'"></div>',iconSize:[30,30],iconAnchor:[15,24]}); }
+function drawPlanLine(g){
+  var col=g.color||"#e8384f", vias=g.vias||{};
+  var stops=[]; (g.stops||[]).forEach(function(pid){ var p=getPlace(pid); if(p) stops.push(p); });
+  for(var i=0;i<stops.length-1;i++){ var key=stops[i].id+">"+stops[i+1].id;
+    legSubs(stops[i], stops[i+1], vias[key]).forEach(function(sub){ drawSub(sub,col); }); }
+  stops.forEach(function(p,i){ var isHub=p.kind==="landmark";
+    var m=L.marker([p.lat,p.lng],{icon:stopIcon(col, isHub?"🏁":(i+1)),zIndexOffset:isHub?600:400}).addTo(layer);
+    if(!drawMode) m.on("click",function(){ showPlace(p,g); }); });
 }
-function drawViaHandles(){
-  if(viaLayer){ map.removeLayer(viaLayer); viaLayer=null; }
-  if(!viaEditLeg) return;
-  var g=store[viaEditLeg.gid] && store[viaEditLeg.gid].data; if(!g) return;
-  var col=g.color||"#e8384f", key=viaEditLeg.fromId+">"+viaEditLeg.toId;
-  var arr=(g.vias&&g.vias[key])||[];
-  viaLayer=L.layerGroup().addTo(map);
-  arr.forEach(function(v,idx){
-    var mk=L.marker([v[0],v[1]],{icon:viaIcon(col),draggable:true,zIndexOffset:2000}).addTo(viaLayer);
-    mk.on("dragend",function(){ var ll=mk.getLatLng(); updateVia(idx,[ll.lat,ll.lng]); });
-    mk.on("click",function(){ removeVia(idx); });
+function renderRoute(){
+  // ① 施設ピン（ルートに使える＝訪問OK＋区役所）は常に表示。既定は線なし＝ピンだけ。
+  connectablePlaces().forEach(function(p){
+    var col=p.kind==="landmark"?SCOL.land:SCOL.visit;
+    var m=L.marker([p.lat,p.lng],{icon:pinIcon(col,"")}).addTo(layer);
+    if(!drawMode) m.on("click",function(){ showPlace(p); });
   });
+  // ② 表示ONのプラン（または編集中プラン）の線＋番号を描く
+  list("group").forEach(function(g){
+    if(g.id===activePlan || routeShow[g.id]===true) drawPlanLine(g);
+  });
+  // ③ 描画中：続きの開始点（開いた端）を光らせる
+  if(drawMode && activePlan && store[activePlan]){
+    var stops=store[activePlan].data.stops||[];
+    if(stops.length){ var e=getPlace(stops[stops.length-1]);
+      if(e) L.marker([e.lat,e.lng],{icon:endGlowIcon(planColor(activePlan)),zIndexOffset:1500,interactive:false}).addTo(layer); }
+  }
 }
 function renderKids(){
   list("discovery").forEach(function(d){
@@ -526,8 +566,9 @@ function renderLegend(){
       row(SCOL.visit,"当日訪問OK")+row(SCOL.flyer,"ビラ掲示・設置OK")+
       row(SCOL.nego,"交渉中")+row(SCOL.candidate,"候補・未打診")+row(SCOL.land,"集合・解散");
   } else if(mode==="route"){
-    h='<h4>グループ</h4>'+list("group").map(function(g){return row(g.color||"#e8384f", g.name);}).join("")||"";
-    h+='<div class="note" style="margin-top:4px">数字＝回る順<br>実線＝道なり／破線＝直線</div>';
+    var shown=list("group").filter(function(g){return g.id===activePlan||routeShow[g.id]===true;});
+    h='<h4>プラン</h4>'+(shown.length?shown.map(function(g){return row(g.color||"#e8384f", g.name);}).join(""):'<div class="note">⚙でプランを選ぶと線が出ます</div>');
+    h+='<div class="note" style="margin-top:4px">緑/紫＝使える施設<br>線＝選んだプランの道</div>';
   } else {
     h='<h4>子どもの発見</h4>'+rowE("❤️","すき")+rowE("⚠️","あぶない")+rowE("⭐","ワクワク");
   }
@@ -538,7 +579,8 @@ function renderLegend(){
 
 /* ====================== モード切替 ====================== */
 function setMode(m){
-  mode=m; addMode=null; routeEditGroup=null; viaEditLeg=null; if(viaLayer){ map.removeLayer(viaLayer); viaLayer=null; }
+  if(drawMode) exitDraw(true);   // 描画中に切り替えたら必ず地図操作を元に戻す
+  mode=m; addMode=null; activePlan=null;
   hideAddbar(); clearPlaceMarker();
   Array.prototype.forEach.call(document.querySelectorAll(".tab"),function(t){ t.classList.toggle("active",t.dataset.mode===m); });
   render(); closeSheet(); refreshAddFab();
@@ -647,40 +689,79 @@ function confirmPlace(){
 }
 
 map.on("click",function(e){
-  if((addMode==="place"||addMode==="discovery") && placeMarker){ placeMarker.setLatLng(e.latlng); return; }
-  if(viaEditLeg){ addVia([e.latlng.lat,e.latlng.lng]); }
+  if((addMode==="place"||addMode==="discovery") && placeMarker){ placeMarker.setLatLng(e.latlng); }
 });
 
-/* === 道（歩く道）を経由点で編集 === */
-function viaArr(g,key){ g.vias=g.vias||{}; g.vias[key]=g.vias[key]||[]; return g.vias[key]; }
-function saveGroup(g){ upsert("group",viaEditLeg.gid,pruneVias(g),false); }
-function addVia(ll){
-  if(!viaEditLeg) return; var g=Object.assign({},store[viaEditLeg.gid].data);
-  g.vias=Object.assign({},g.vias||{}); var key=viaEditLeg.fromId+">"+viaEditLeg.toId;
-  g.vias[key]=(g.vias[key]||[]).concat([ll]); saveGroup(g); drawViaHandles();
+/* === 手描きでルート（プラン）を作る：施設→施設へドラッグ、道路に沿わせて記録 === */
+function enterDraw(planId){
+  if(!canEdit){ needLogin(); return; }
+  activePlan=planId; drawMode=true; routeShow[planId]=true;
+  map.dragging.disable(); if(map.touchZoom) map.touchZoom.disable();  // 描く間は地図移動を止める（なぞり＝描画に専念）
+  map.getContainer().style.touchAction="none"; map.getContainer().style.cursor="crosshair";
+  closeSheet(); showDrawBar(); render();
 }
-function updateVia(idx,ll){
-  if(!viaEditLeg) return; var g=Object.assign({},store[viaEditLeg.gid].data);
-  g.vias=Object.assign({},g.vias||{}); var key=viaEditLeg.fromId+">"+viaEditLeg.toId;
-  var a=(g.vias[key]||[]).slice(); a[idx]=ll; g.vias[key]=a; saveGroup(g);
+function exitDraw(silent){
+  cancelStroke(); drawMode=false;
+  map.dragging.enable(); if(map.touchZoom) map.touchZoom.enable();
+  var mc=map.getContainer(); mc.style.touchAction=""; mc.style.cursor="";
+  hideAddbar(); render(); if(!silent) routePanel();
 }
-function removeVia(idx){
-  if(!viaEditLeg) return; var g=Object.assign({},store[viaEditLeg.gid].data);
-  g.vias=Object.assign({},g.vias||{}); var key=viaEditLeg.fromId+">"+viaEditLeg.toId;
-  var a=(g.vias[key]||[]).slice(); a.splice(idx,1); g.vias[key]=a; saveGroup(g); drawViaHandles();
-}
-function enterViaEdit(gid,fromId,toId){
-  viaEditLeg={gid:gid,fromId:fromId,toId:toId}; closeSheet();
-  var fp=getPlace(fromId), tp=getPlace(toId);
+function showDrawBar(){
   var a=document.getElementById("addbar");
-  a.innerHTML='<span>🛣 '+esc((fp?fp.name:"")+" → "+(tp?tp.name:""))+'：歩かせたい道を地図でタップ＝経由点。ドラッグで移動／タップで削除。</span>'+
-    '<button class="ok" id="viaReset">自動に戻す</button><button id="viaDone">完了</button>';
+  a.innerHTML='<span>✏️ 施設から施設へ指でなぞる＝1区間。光る施設が続きの開始点（描く間、地図は固定）。</span>'+
+    '<button class="ok" id="drawUndo">ひとつ戻す</button><button id="drawDone">完了</button>';
   a.classList.add("show");
-  document.getElementById("viaReset").onclick=function(){ var g=Object.assign({},store[gid].data); g.vias=Object.assign({},g.vias||{}); delete g.vias[fromId+">"+toId]; saveGroup(g); drawViaHandles(); flash("この区間を自動の道なりに戻しました"); };
-  document.getElementById("viaDone").onclick=exitViaEdit;
-  render();
+  document.getElementById("drawUndo").onclick=undoSeg;
+  document.getElementById("drawDone").onclick=function(){ exitDraw(false); };
 }
-function exitViaEdit(){ viaEditLeg=null; if(viaLayer){ map.removeLayer(viaLayer); viaLayer=null; } hideAddbar(); render(); routePanel(); }
+function cancelStroke(){ if(drawLine){ map.removeLayer(drawLine); drawLine=null; } drawing=false; drawPts=[]; drawStartId=null; }
+function evXY(ev){ var t=(ev.touches&&ev.touches[0])||(ev.changedTouches&&ev.changedTouches[0]); return t?{x:t.clientX,y:t.clientY}:{x:ev.clientX,y:ev.clientY}; }
+function strokePt(ev){ var r=map.getContainer().getBoundingClientRect(), p=evXY(ev); return L.point(p.x-r.left, p.y-r.top); }
+function onDrawDown(ev){
+  if(!drawMode || drawing) return;
+  if(ev.type==="mousedown" && ev.button!==0) return;
+  if(ev.target && ev.target.closest && ev.target.closest(".leaflet-control")) return; // ズーム等は通常動作
+  var np=nearestPlaceToPoint(strokePt(ev),34);
+  if(!np) return;  // 施設の近くでなければ何もしない（描く間は地図は固定）
+  var stops=(store[activePlan].data.stops)||[];
+  if(stops.length && np.id!==stops[stops.length-1]){ var pe=getPlace(stops[stops.length-1]); flash("続きは「"+(pe?pe.name:"")+"」から描いてください"); return; }
+  drawing=true; drawStartId=np.id; drawPts=[[np.lat,np.lng]];
+  drawLine=L.polyline(drawPts,{color:planColor(activePlan),weight:5,opacity:.85,dashArray:"4,6",lineCap:"round"}).addTo(map);
+  ev.preventDefault(); ev.stopPropagation();
+}
+function onDrawMove(ev){ if(!drawing) return; var ll=map.containerPointToLatLng(strokePt(ev)); drawPts.push([ll.lat,ll.lng]); drawLine.setLatLngs(drawPts); ev.preventDefault(); ev.stopPropagation(); }
+function onDrawUp(ev){
+  if(!drawing) return;
+  var endP=nearestPlaceToPoint(strokePt(ev),34), pts=drawPts.slice(), fromId=drawStartId;
+  cancelStroke();
+  if(!endP || endP.id===fromId){ flash("施設の上で離してください"); render(); return; }
+  finalizeSeg(fromId, endP.id, pts);
+}
+function finalizeSeg(fromId,toId,pts){
+  var g=Object.assign({},store[activePlan].data), stops=(g.stops||[]).slice();
+  if(!stops.length) stops.push(fromId);
+  stops.push(toId); g.stops=stops;
+  g.vias=Object.assign({},g.vias||{}); g.vias[fromId+">"+toId]=samplePath(pts);
+  upsert("group",activePlan,pruneVias(g),false);
+  var a=getPlace(fromId),b=getPlace(toId); flash("区間を記録："+(a?a.name:"")+"→"+(b?b.name:""));
+}
+function undoSeg(){
+  if(!activePlan||!store[activePlan]) return;
+  var g=Object.assign({},store[activePlan].data), stops=(g.stops||[]).slice();
+  if(stops.length<2){ g.stops=[]; g.vias={}; upsert("group",activePlan,g,false); flash("空にしました"); return; }
+  var removed=stops.pop(), from=stops[stops.length-1];
+  g.stops=stops; g.vias=Object.assign({},g.vias||{}); delete g.vias[from+">"+removed];
+  upsert("group",activePlan,pruneVias(g),false); flash("ひとつ戻しました");
+}
+(function(){ var mc=map.getContainer();
+  mc.addEventListener("mousedown",onDrawDown,true);
+  mc.addEventListener("mousemove",onDrawMove,true);
+  mc.addEventListener("mouseup",onDrawUp,true);
+  document.addEventListener("mouseup",onDrawUp,true);                 // 地図外で離しても確定
+  mc.addEventListener("touchstart",onDrawDown,{capture:true,passive:false});
+  mc.addEventListener("touchmove",onDrawMove,{capture:true,passive:false});
+  mc.addEventListener("touchend",onDrawUp,{capture:true,passive:false});
+})();
 function placeFormAt(lat,lng){ placeForm({lat:lat,lng:lng}); }
 function discoveryFormAt(lat,lng){
   var gs=list("group");
@@ -743,92 +824,46 @@ function kidsFilterPanel(){
 var GCOLORS=["#e8384f","#2b8cbe","#f59e0b","#16a34a","#7c3aed","#e8569b"];
 function routePanel(){
   var gs=list("group");
-  var h='<p class="note">当日の道順をグループ（班）ごとに作ります。回る順番と、歩く道そのものを決められます。表示のON/OFFも切替できます。</p>';
-  h+='<div class="chips" id="rtoggle">'+gs.map(function(g){ var on=routeShow[g.id]!==false;
+  var h='<p class="note">プランごとに、施設から施設へ指でなぞって道順を描けます。地図はふだん施設ピンだけ。見たいプランをONにすると、その道が出ます。</p>';
+  h+='<div class="chips" id="rtoggle">'+gs.map(function(g){ var on=routeShow[g.id]===true;
     return '<button class="chip '+(on?"":"off")+'" data-g="'+g.id+'"><span class="sw" style="background:'+g.color+'"></span>'+esc(g.name)+'</button>';}).join("")+'</div>';
   if(canEdit){
-    h+='<label class="fld">編集するグループ（班）</label>'+
+    h+='<label class="fld">描く／編集するプラン</label>'+
        '<div style="display:flex;gap:8px"><select id="reg" style="flex:1"><option value="">（選ぶ）</option>'+
-       gs.map(function(g){return '<option value="'+g.id+'"'+(g.id===routeEditGroup?" selected":"")+'>'+esc(g.name)+'</option>';}).join("")+'</select>'+
-       '<button class="btn ghost" id="addGroup" style="flex:none;min-width:0;padding:11px 14px">＋班</button></div>';
+       gs.map(function(g){return '<option value="'+g.id+'"'+(g.id===activePlan?" selected":"")+'>'+esc(g.name)+'</option>';}).join("")+'</select>'+
+       '<button class="btn ghost" id="addGroup" style="flex:none;min-width:0;padding:11px 14px">＋プラン</button></div>';
     h+='<div id="rstops"></div>';
   } else {
-    h+='<div class="hint">ルートを編集するには「🔑 合言葉」でログインしてください。見るだけなら切替で確認できます。</div>';
+    h+='<div class="hint">描くには「🔑 合言葉」でログイン。見るだけなら上のチップでプランをONにできます。</div>';
   }
-  openSheet("ルートを設計する", h);
+  openSheet("ルート（プラン）", h);
   document.getElementById("rtoggle").addEventListener("click",function(e){ var b=e.target.closest(".chip"); if(!b)return;
-    var id=b.dataset.g; routeShow[id]=(routeShow[id]===false)?true:false; b.classList.toggle("off"); render(); });
+    var id=b.dataset.g; routeShow[id]=!(routeShow[id]===true); b.classList.toggle("off"); render(); });
   var reg=document.getElementById("reg");
-  if(reg){ reg.addEventListener("change",function(){ routeEditGroup=this.value||null; drawEdit(); }); }
-  var ag=document.getElementById("addGroup"); if(ag) ag.onclick=addGroup;
-  drawEdit();
+  if(reg) reg.addEventListener("change",function(){ activePlan=this.value||null; if(activePlan) routeShow[activePlan]=true; drawEditUI(); render(); });
+  var ag=document.getElementById("addGroup"); if(ag) ag.onclick=addPlan;
+  drawEditUI();
 
-  function drawEdit(){
+  function drawEditUI(){
     var box=document.getElementById("rstops"); if(!box) return;
-    if(!routeEditGroup || !store[routeEditGroup]){ box.innerHTML='<div class="hint">グループを選ぶと、ここで回る順番と歩く道を作れます。</div>'; return; }
-    var g=store[routeEditGroup].data, stops=g.stops||[];
-    var inRoute={}; stops.forEach(function(pid){inRoute[pid]=1;});
-    var hh='';
-    // ① 訪問OK（インタビュー可）をまとめて自動反映
-    hh+='<div class="btnrow"><button class="btn primary" id="bulkVisit">＋ 訪問OKの店をまとめて追加</button></div>';
-    if(!stops.length) hh+='<div class="hint">まだ空です。上のボタンを押すと、インタビュー可（緑）の店が全部入り、区役所が集合・解散（最初と最後）になった往復ルートができます。</div>';
-    // ② 回る順番（区役所はロック）
-    hh+='<div class="stoplist">'+stops.map(function(pid,i){ var p=getPlace(pid); var nm=p?p.name:"(不明)";
-        var isHub=p&&p.kind==="landmark"; var tag=isHub?(i===0?"集合":"解散"):"";
-        var btns=isHub?'<span class="lock">🔒</span>':
-          '<button class="mv" data-act="up" data-i="'+i+'">↑</button><button class="mv" data-act="down" data-i="'+i+'">↓</button><button class="mv" data-act="del" data-i="'+i+'">✕</button>';
-        return '<div class="stoprow"><span class="n" style="background:'+g.color+'">'+(isHub?"🏁":(i+1))+'</span>'+
-          '<span class="nm">'+esc(nm)+(tag?' <small style="color:var(--sub)">'+tag+'</small>':'')+'</span>'+btns+'</div>'; }).join("")+'</div>';
-    // ③ まだ入っていない訪問OKの店（タップで追加）
-    var remainIds=visitPlaceIds().filter(function(id){return !inRoute[id];});
-    if(remainIds.length){
-      hh+='<label class="fld">足せる店（訪問OK・タップで追加）</label><div class="chips" id="addpick">'+
-        remainIds.map(function(id){ var p=getPlace(id); return '<button class="chip" data-id="'+id+'"><span class="sw" style="background:'+SCOL.visit+'"></span>'+esc(p.name)+'</button>'; }).join("")+'</div>';
-    }
-    // ④ 歩く道（区間ごとに経由点で調整）
-    if(stops.length>=2){
-      hh+='<label class="fld">歩く道（区間ごとに調整）</label>';
-      hh+=stops.slice(0,-1).map(function(pid,i){ var a=getPlace(pid),b=getPlace(stops[i+1]);
-        var key=pid+">"+stops[i+1]; var has=g.vias&&g.vias[key]&&g.vias[key].length;
-        return '<div class="legrow"><span class="lgt">'+esc((a?a.name:"?")+" → "+(b?b.name:"?"))+(has?' <small style="color:var(--key)">✎道あり</small>':'')+'</span>'+
-          '<button class="btn ghost legbtn" data-f="'+pid+'" data-t="'+stops[i+1]+'" style="flex:none;min-width:0;padding:9px 12px">🛣 道を調整</button></div>'; }).join("");
-    }
-    hh+='<div class="hint">順番は ↑↓、店を外すは ✕。区役所（🔒）は集合・解散で固定です。<b>道を調整</b>を押すと、地図で歩かせたい道をタップして経由点を置けます（ドラッグで移動／タップで削除、「自動に戻す」で最短の道なり）。<br>※スプレッドシートの group 行でも編集できます。</div>';
+    if(!activePlan||!store[activePlan]){ box.innerHTML='<div class="hint">プランを選ぶ（または＋プラン）と、ここから「地図に描く」を始められます。</div>'; return; }
+    var g=store[activePlan].data, stops=g.stops||[];
+    var hh='<div class="btnrow"><button class="btn primary" id="startDraw">✏️ 地図に描く</button>';
+    if(stops.length) hh+='<button class="btn ghost" id="clearPlan" style="flex:none;min-width:0;padding:13px 16px">全部消す</button>';
+    hh+='</div>';
+    if(stops.length){
+      hh+='<label class="fld">今の道順（'+stops.length+'施設）</label><div class="stoplist">'+stops.map(function(pid,i){ var p=getPlace(pid); var isHub=p&&p.kind==="landmark";
+        return '<div class="stoprow"><span class="n" style="background:'+g.color+'">'+(isHub?"🏁":(i+1))+'</span><span class="nm">'+esc(p?p.name:"(不明)")+'</span></div>'; }).join("")+'</div>';
+    } else hh+='<div class="hint">まだ空です。「地図に描く」を押し、施設から別の施設へ指でなぞってください。</div>';
+    hh+='<div class="hint">なぞると近くの道路に沿って線が引かれ、通った施設がこの順で記録されます。間違えたら描く画面の「ひとつ戻す」。名前はスプレッドシートの group 行でも変えられます。</div>';
     box.innerHTML=hh;
-    box.querySelectorAll(".mv").forEach(function(btn){ btn.onclick=function(){ moveStop(this.dataset.act,+this.dataset.i); }; });
-    box.querySelectorAll(".legbtn").forEach(function(btn){ btn.onclick=function(){ enterViaEdit(routeEditGroup,this.dataset.f,this.dataset.t); }; });
-    var ap=document.getElementById("addpick"); if(ap) ap.addEventListener("click",function(e){ var b=e.target.closest(".chip"); if(b) addStop(b.dataset.id); });
-    document.getElementById("bulkVisit").onclick=bulkAddVisit;
+    document.getElementById("startDraw").onclick=function(){ enterDraw(activePlan); };
+    var cp=document.getElementById("clearPlan"); if(cp) cp.onclick=function(){ if(confirm("このプランの道順を全部消しますか？")){ var g2=Object.assign({},store[activePlan].data); g2.stops=[]; g2.vias={}; upsert("group",activePlan,g2,false); drawEditUI(); render(); } };
   }
-  function isHubId(pid){ var p=getPlace(pid); return !!(p&&p.kind==="landmark"); }
-  function saveStops(g){ upsert("group",routeEditGroup,pruneVias(g),false); drawEdit(); }
-  function moveStop(act,i){
-    var g=Object.assign({},store[routeEditGroup].data); var s=(g.stops||[]).slice();
-    if(act==="up"&&i>0&&!isHubId(s[i])&&!isHubId(s[i-1])){ var t=s[i-1];s[i-1]=s[i];s[i]=t; }
-    else if(act==="down"&&i<s.length-1&&!isHubId(s[i])&&!isHubId(s[i+1])){ var t2=s[i+1];s[i+1]=s[i];s[i]=t2; }
-    else if(act==="del"){ s.splice(i,1); }
-    g.stops=s; saveStops(g);
-  }
-  function addStop(pid){
-    var g=Object.assign({},store[routeEditGroup].data); var s=(g.stops||[]).slice();
-    if(s.length && isHubId(s[s.length-1])) s.splice(s.length-1,0,pid); else s.push(pid); // 解散（区役所）の手前に挿入
-    g.stops=s; saveStops(g);
-  }
-  function bulkAddVisit(){
-    var g=Object.assign({},store[routeEditGroup].data);
-    var hub=hubPlace(), vIds=visitPlaceIds();
-    if(!vIds.length){ flash("訪問OK（緑）の店がありません"); return; }
-    var cur=hub?{lat:hub.lat,lng:hub.lng}:getPlace(vIds[0]); // 区役所起点で近い順に並べる
-    var rem=vIds.slice(), ordered=[];
-    while(rem.length){ var bi=0,bd=1e18; rem.forEach(function(id,idx){ var p=getPlace(id),d=havKm(cur.lat,cur.lng,p.lat,p.lng); if(d<bd){bd=d;bi=idx;} }); var nid=rem.splice(bi,1)[0]; ordered.push(nid); cur=getPlace(nid); }
-    var s=[]; if(hub) s.push(hub.id); s=s.concat(ordered); if(hub) s.push(hub.id);
-    g.stops=s; upsert("group",routeEditGroup,pruneVias(g),false); drawEdit();
-    flash("訪問OK "+ordered.length+"店を追加"+(hub?"・区役所を集合/解散に固定":""));
-  }
-  function addGroup(){
-    var name=prompt("グループ名（例：Cグループ / 3班）"); if(!name) return;
+  function addPlan(){
+    var name=prompt("プラン名（例：Aコース / 短縮コース / 雨の日コース）"); if(!name) return;
     var id="g-"+Date.now().toString(36), col=GCOLORS[list("group").length%GCOLORS.length];
-    upsert("group",id,{name:name.trim(),color:col,stops:[]},false); routeEditGroup=id; routePanel();
+    upsert("group",id,{name:name.trim(),color:col,stops:[]},false); activePlan=id; routeShow[id]=true; routePanel();
   }
 }
 var routeTapHandler=null;

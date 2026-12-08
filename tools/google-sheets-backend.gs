@@ -18,8 +18,24 @@ function onOpen() {
     .createMenu("まちあるきマップ")
     .addItem("① 最初のシートを作る", "setupSheets")
     .addItem("② 合言葉を決める／変える", "setTeamKey")
+    .addItem("③ 写真機能をオンにする（ドライブ承認）", "authorizeDrive")
     .addItem("（確認）いまの合言葉を表示", "showTeamKey")
     .addToUi();
+}
+
+/* ③ 掲示板の写真機能をオンにする（＝ドライブへのアクセスを承認する）
+   この項目を実行すると、はじめてドライブを使うため承認画面が出ます。
+   画面の案内どおりに許可すると、以後 Web アプリから写真を保存できるようになります。 */
+function authorizeDrive() {
+  var ui = SpreadsheetApp.getUi();
+  try {
+    var f = photoFolder();                                   // ← ここで初めて Drive を使う＝承認が求められる
+    var test = f.createFile(Utilities.newBlob("ok", "text/plain", "setup-check.txt"));
+    test.setTrashed(true);                                   // 動作確認用ファイルはすぐ削除
+    ui.alert("写真機能をオンにしました。\n\n保存先フォルダ：「" + f.getName() + "」\n\nこれで掲示板の写真をアップロードできます。マップで試してみてください。");
+  } catch (e) {
+    ui.alert("まだ承認が完了していないようです。\nもう一度この項目を実行し、画面の指示に沿って『ドライブへのアクセス』を許可してください。\n\n（詳細：" + e + "）");
+  }
 }
 
 function setupSheets() {

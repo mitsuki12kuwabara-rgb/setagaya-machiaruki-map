@@ -198,6 +198,7 @@ textarea{min-height:64px;resize:vertical}
       <button class="tab active" data-mode="coop"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5 5.2 5h13.6L20 9.5"/><path d="M4 9.5a2 2 0 0 0 4 0 2 2 0 0 0 4 0 2 2 0 0 0 4 0 2 2 0 0 0 4 0"/><path d="M5.2 11.3V19h13.6v-7.7"/><path d="M10 19v-4.2h4V19"/></svg></span><b>協力店</b><span>ピンと協力度</span></button>
       <button class="tab" data-mode="route"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 19.5c0-3.2 3.5-3.2 3.5-6.4S7 9.9 7 6.7" stroke-dasharray="0.1 3.4"/><path d="M14 17.3c0-3.2 3-2.6 3-5.8"/><circle cx="7" cy="5.2" r="2.1"/><path d="M15.5 20.3 17 17l1.5 3.3z"/></svg></span><b>ルート</b><span>グループの道</span></button>
       <button class="tab" data-mode="kids"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4.2 3.8 6v13.8L9 18l6 1.8 5.2-1.8V4.2L15 6 9 4.2z"/><path d="M9 4.2V18M15 6v13.8"/><path d="m10.8 11.6 1.2 1.4 1.3-2.2" /></svg></span><b>子ども地図</b><span>すき/あぶない/わくわく</span></button>
+      <button class="tab" data-mode="board"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="1.6"/><path d="M4 9h16"/><path d="M7 13h6M7 16h4"/><circle cx="16.5" cy="14.5" r="1.3"/></svg></span><b>掲示板</b><span>ビラ掲示の進捗</span></button>
     </div>
   </header>
 
@@ -267,6 +268,7 @@ function recFromSeed(){
   (SEED.places||[]).forEach(function(p){ put({id:p.id,kind:"place",ts:1,deleted:false,data:strip(p)}); });
   (SEED.groups||[]).forEach(function(g){ put({id:g.id,kind:"group",ts:1,deleted:false,data:strip(g)}); });
   (SEED.discoveries||[]).forEach(function(d){ put({id:d.id,kind:"discovery",ts:(d.ts||1),deleted:false,data:strip(d)}); });
+  (SEED.boards||[]).forEach(function(b){ put({id:b.id,kind:"board",ts:1,deleted:false,data:strip(b)}); });
 }
 function strip(o){ var c={}; for(var k in o){ if(k!=="id") c[k]=o[k]; } return c; }
 function put(r){ var cur=store[r.id]; if(!cur || (r.ts||0)>=(cur.ts||0)) store[r.id]=r; }
@@ -409,6 +411,9 @@ var STATUS={visit:{c:"var(--visit)",t:"訪問OK"},flyer:{c:"var(--flyer)",t:"ビ
 var SCOL={visit:"#16a34a",flyer:"#2563eb",nego:"#f59e0b",candidate:"#64748b",land:"#7c3aed"};
 var KIND_ICON={bakery:"🥐",cafe:"☕",landmark:"🏁",other:"📍"};
 var KTYPE={like:{e:"❤️",c:"#e8569b",t:"すき"},danger:{e:"⚠️",c:"#e8573a",t:"あぶない"},wakuwaku:{e:"⭐",c:"#f2b705",t:"ワクワク"}};
+// 掲示板（広報板）の掲示ステータス（未掲示=赤/要確認=橙/掲示済=緑）
+var BSTATUS={todo:{c:"#dc2626",t:"未掲示"},check:{c:"#f59e0b",t:"要確認"},done:{c:"#16a34a",t:"掲示済"}};
+var AREA_LABEL={kami:"上町",waka:"若林"};
 
 /* ====================== 状態 ====================== */
 var mode="coop";
@@ -420,6 +425,8 @@ var activePlan=null;     // 描く／編集中のプラン(=group)id
 var drawMode=false;      // 地図に手描き中か
 var drawing=false, drawPts=[], drawLine=null, drawStartId=null; // ドラッグ描画の一時状態
 var drawPan=false;       // 描く間に地図移動/ズームへ切替中か（✋動かすモード）
+var fBoard={todo:true,check:true,done:true};  // 掲示板の状態フィルタ
+var boardMove=false;     // 掲示板の位置調整モード
 
 // 当日の訪問先（インタビュー可＝status:"visit"）の place id 一覧
 function visitPlaceIds(){ return list("place").filter(function(p){ return p.kind!=="landmark" && p.status==="visit"; }).map(function(p){return p.id;}); }
@@ -544,6 +551,7 @@ function render(){
   layer.clearLayers();
   if(mode==="coop") renderCoop();
   else if(mode==="route") renderRoute();
+  else if(mode==="board") renderBoard();
   else renderKids();
   renderLegend();
 }
@@ -606,6 +614,25 @@ function renderKids(){
     m.on("click",function(){ showDiscovery(d); });
   });
 }
+function renderBoard(){
+  list("board").forEach(function(b){
+    var st=b.status||"todo";
+    if(!fBoard[st]) return;
+    var col=(BSTATUS[st]||BSTATUS.todo).c;
+    var m=L.marker([b.lat,b.lng],{icon:pinIcon(col,""),draggable:(boardMove&&canEdit)}).addTo(layer);
+    if(boardMove&&canEdit){
+      m.on("dragend",function(e){
+        var ll=e.target.getLatLng();
+        var g=Object.assign({},store[b.id].data);
+        if(g.oLat==null){ g.oLat=g.lat; g.oLng=g.lng; }
+        g.lat=ll.lat; g.lng=ll.lng; g.moved=true;
+        upsert("board",b.id,g,false); flash("📍 位置を保存しました");
+      });
+    } else {
+      m.on("click",function(){ showBoard(b); });
+    }
+  });
+}
 
 /* 凡例 */
 function renderLegend(){
@@ -618,6 +645,11 @@ function renderLegend(){
     var shown=list("group").filter(function(g){return g.id===activePlan||routeShow[g.id]===true;});
     h='<h4>プラン</h4>'+(shown.length?shown.map(function(g){return row(g.color||"#e8384f", g.name);}).join(""):'<div class="note">⚙でプランを選ぶと線が出ます</div>');
     h+='<div class="note" style="margin-top:4px">緑/紫＝使える施設<br>線＝選んだプランの道</div>';
+  } else if(mode==="board"){
+    var all=list("board"); var c={todo:0,check:0,done:0}; all.forEach(function(b){c[b.status||"todo"]++;});
+    var pct=all.length?Math.round(c.done/all.length*100):0;
+    h='<h4>掲示の進捗</h4>'+row(BSTATUS.todo.c,"未掲示（"+c.todo+"）")+row(BSTATUS.check.c,"要確認（"+c.check+"）")+row(BSTATUS.done.c,"掲示済（"+c.done+"）");
+    h+='<div class="note" style="margin-top:4px">掲示済 '+c.done+'/'+all.length+'（'+pct+'%）</div>';
   } else {
     h='<h4>子どもの発見</h4>'+rowE("❤️","すき")+rowE("⚠️","あぶない")+rowE("⭐","ワクワク");
   }
@@ -629,7 +661,7 @@ function renderLegend(){
 /* ====================== モード切替 ====================== */
 function setMode(m){
   if(drawMode) exitDraw(true);   // 描画中に切り替えたら必ず地図操作を元に戻す
-  mode=m; addMode=null; activePlan=null;
+  mode=m; addMode=null; activePlan=null; boardMove=false;
   hideAddbar(); clearPlaceMarker();
   Array.prototype.forEach.call(document.querySelectorAll(".tab"),function(t){ t.classList.toggle("active",t.dataset.mode===m); });
   render(); closeSheet(); refreshAddFab();
@@ -867,6 +899,7 @@ function discoveryFormAt(lat,lng){
 document.getElementById("filterFab").addEventListener("click",function(){
   if(mode==="coop") coopFilterPanel();
   else if(mode==="route") routePanel();
+  else if(mode==="board") boardPanel();
   else kidsFilterPanel();
 });
 document.getElementById("addFab").addEventListener("click",function(){
@@ -898,6 +931,115 @@ function kidsFilterPanel(){
     fKids[b.dataset.k]=!fKids[b.dataset.k]; b.classList.toggle("off"); render(); });
   document.getElementById("kg").addEventListener("change",function(){ fKids.group=this.value; render(); });
   var ab=document.getElementById("addDiscBtn"); if(ab) ab.onclick=function(){ closeSheet(); startAddDiscovery(); };
+}
+
+/* ====================== 掲示板（広報板）====================== */
+function nowStr(){ var d=new Date(); function p(n){return(n<10?"0":"")+n;}
+  return d.getFullYear()+"/"+p(d.getMonth()+1)+"/"+p(d.getDate())+" "+p(d.getHours())+":"+p(d.getMinutes()); }
+function boardMemoVal(){ var t=document.getElementById("bmemo"); return t?t.value.trim():undefined; }
+function showBoard(b){
+  var st=b.status||"todo", sl=BSTATUS[st]||BSTATUS.todo, area=AREA_LABEL[b.area]||"";
+  var h='<span class="badge" style="background:'+sl.c+'">'+sl.t+'</span> '+
+        '<span class="badge" style="background:#64748b">'+esc(area)+'地区</span>';
+  h+='<div class="kv" style="margin-top:10px"><span class="k">番号</span><span>No.'+esc(b.no)+'</span></div>';
+  h+='<div class="kv"><span class="k">住所</span><span>世田谷区'+esc(b.addr||"")+'</span></div>';
+  if(b.place) h+='<div class="kv"><span class="k">目印</span><span>'+esc(b.place)+'</span></div>';
+  var gurl="https://www.google.com/maps/dir/?api=1&destination="+b.lat+","+b.lng+"&travelmode=walking";
+  h+='<div class="kv"><span class="k">行き方</span><span><a href="'+gurl+'" target="_blank" rel="noopener" style="color:#1769e0;font-weight:800">🧭 Googleマップで経路</a></span></div>';
+  if(b.moved) h+='<div class="note" style="margin-top:4px">📍位置を手動で調整済み</div>';
+  if(b.photo) h+='<div style="margin-top:10px"><img src="'+esc(b.photo)+'" alt="掲示写真" style="width:100%;border-radius:12px;display:block"></div>';
+  if(b.updated_at) h+='<div class="note" style="margin-top:6px">最終更新: '+esc(b.updated_at)+(b.worker?"（"+esc(b.worker)+"）":"")+'</div>';
+  if(canEdit){
+    h+='<label class="fld">掲示の状態</label><div class="chips" id="bst">'+
+      ["todo","check","done"].map(function(k){return '<button class="chip '+(st===k?"":"off")+'" data-s="'+k+'"><span class="sw" style="background:'+BSTATUS[k].c+'"></span>'+BSTATUS[k].t+'</button>';}).join("")+'</div>';
+    h+='<label class="fld">メモ（任意）</label><textarea id="bmemo" placeholder="例：掲示スペースに空きあり／許可者に一言">'+esc(b.memo||"")+'</textarea>';
+    h+='<div class="btnrow"><label class="btn primary" style="text-align:center;cursor:pointer;flex:1">'+(b.photo?"📷 写真を撮り直す":"📷 写真を撮る（自動で掲示済）")+'<input type="file" accept="image/*" capture="environment" id="bphoto" hidden></label></div>';
+    var extra="";
+    if(b.photo) extra+='<button class="btn warn" id="bphotodel">写真を消す</button>';
+    if(b.moved) extra+='<button class="btn ghost" id="bposreset">位置を元に戻す</button>';
+    if(extra) h+='<div class="btnrow">'+extra+'</div>';
+  } else {
+    h+='<div class="hint">状態の更新・写真の記録には、右上の「🔑 合言葉」でログインしてください。</div>';
+  }
+  openSheet("掲示板 No."+b.no, h);
+  if(canEdit){
+    document.getElementById("bst").addEventListener("click",function(e){ var btn=e.target.closest(".chip"); if(!btn)return; saveBoardStatus(b.id, btn.dataset.s); });
+    document.getElementById("bphoto").addEventListener("change",function(){ if(this.files&&this.files[0]) uploadBoardPhoto(b.id,this.files[0]); });
+    var del=document.getElementById("bphotodel"); if(del) del.onclick=function(){ if(confirm("この写真を消して「未掲示」に戻しますか？")) deleteBoardPhoto(b.id); };
+    var rs=document.getElementById("bposreset"); if(rs) rs.onclick=function(){ resetBoardPos(b.id); };
+  }
+}
+function saveBoardStatus(id,s){
+  var g=Object.assign({},store[id].data); g.status=s;
+  var mv=boardMemoVal(); if(mv!==undefined) g.memo=mv;
+  g.updated_at=nowStr(); g.worker=operator||"";
+  upsert("board",id,g,false); flash((BSTATUS[s]||{}).t+" に更新しました"); closeSheet();
+}
+function downscaleToDataURL(file,maxEdge,q){
+  return new Promise(function(res){
+    try{
+      if(!file||!/^image\//.test(file.type)){ res(null); return; }
+      var url=URL.createObjectURL(file), img=new Image();
+      img.onload=function(){ var w=img.naturalWidth,h=img.naturalHeight;
+        if(!w||!h){ URL.revokeObjectURL(url); res(null); return; }
+        var sc=Math.min(1,maxEdge/Math.max(w,h)), nw=Math.round(w*sc), nh=Math.round(h*sc);
+        var cv=document.createElement("canvas"); cv.width=nw; cv.height=nh;
+        cv.getContext("2d").drawImage(img,0,0,nw,nh);
+        URL.revokeObjectURL(url);
+        try{ res(cv.toDataURL("image/jpeg",q)); }catch(e){ res(null); } };
+      img.onerror=function(){ URL.revokeObjectURL(url); res(null); };
+      img.src=url;
+    }catch(e){ res(null); }
+  });
+}
+async function uploadBoardPhoto(id,file){
+  flash("画像を準備中…");
+  var dataUrl=await downscaleToDataURL(file,1280,0.8);
+  if(!dataUrl){ flash("画像を読み込めませんでした"); return; }
+  var g=Object.assign({},store[id].data);
+  var mv=boardMemoVal(); if(mv!==undefined) g.memo=mv;
+  g.updated_at=nowStr(); g.worker=operator||""; g.status="done";
+  if(SHARED){
+    flash("アップロード中…");
+    try{
+      var res=await serverCall({key:teamKey||"",action:"photo",id:id,filename:"board-"+id+".jpg",dataUrl:dataUrl});
+      if(res&&res.ok&&res.url){ g.photo=res.url; }
+      else { flash((res&&res.error)?res.error:"アップロードに失敗しました"); return; }
+    }catch(e){ flash("通信エラー：もう一度お試しください"); return; }
+  } else {
+    g.photo=dataUrl;   // この端末だけモード：ローカル保存
+  }
+  upsert("board",id,g,false); flash("📷 写真を保存（掲示済に更新）"); closeSheet();
+}
+function deleteBoardPhoto(id){
+  var g=Object.assign({},store[id].data); g.photo=""; g.status="todo";
+  g.updated_at=nowStr(); g.worker=operator||"";
+  upsert("board",id,g,false); flash("写真を消して未掲示に戻しました"); closeSheet();
+}
+function resetBoardPos(id){
+  var g=Object.assign({},store[id].data);
+  if(g.oLat!=null){ g.lat=g.oLat; g.lng=g.oLng; } g.moved=false; delete g.oLat; delete g.oLng;
+  upsert("board",id,g,false); flash("位置を元に戻しました"); closeSheet();
+}
+function boardPanel(){
+  var all=list("board"), c={todo:0,check:0,done:0};
+  all.forEach(function(b){ c[b.status||"todo"]++; });
+  var pct=all.length?Math.round(c.done/all.length*100):0;
+  var h='<p class="note">広報板のビラ掲示の進捗を管理できます（上町27＋若林16＝計'+all.length+'基）。状態で絞り込めます。</p>';
+  h+='<div style="height:10px;background:#e6ebf2;border-radius:6px;overflow:hidden;margin:8px 0 4px"><div style="height:100%;width:'+pct+'%;background:'+BSTATUS.done.c+';border-radius:6px"></div></div>';
+  h+='<div class="note" style="margin-bottom:8px">掲示済 <b style="color:var(--ink)">'+c.done+'</b> / '+all.length+' 基（<b style="color:var(--ink)">'+pct+'%</b>）</div>';
+  h+='<div class="chips" id="bf">'+["todo","check","done"].map(function(k){
+     return '<button class="chip '+(fBoard[k]?"":"off")+'" data-k="'+k+'"><span class="sw" style="background:'+BSTATUS[k].c+'"></span>'+BSTATUS[k].t+'（'+c[k]+'）</button>';}).join("")+'</div>';
+  if(canEdit){
+    h+='<div class="btnrow"><button class="btn '+(boardMove?"warn":"ghost")+'" id="bmove" style="width:100%">'+(boardMove?"✓ 位置調整モード中（押して終了）":"📍 ピンの位置を調整する")+'</button></div>';
+    h+='<div class="hint">掲示板をタップ→状態（未掲示／要確認／掲示済）や写真を記録。写真を撮ると自動で「掲示済」になります。位置がずれていたら「位置を調整する」をONにしてピンをドラッグ。</div>';
+  } else {
+    h+='<div class="hint">記録・編集には右上の「🔑 合言葉」でログインしてください。見るだけなら状態で絞り込めます。</div>';
+  }
+  openSheet("掲示板の進捗", h);
+  document.getElementById("bf").addEventListener("click",function(e){ var b=e.target.closest(".chip"); if(!b)return;
+    fBoard[b.dataset.k]=!fBoard[b.dataset.k]; b.classList.toggle("off"); render(); });
+  var mv=document.getElementById("bmove"); if(mv) mv.onclick=function(){ boardMove=!boardMove; render(); boardPanel(); };
 }
 var GCOLORS=["#e8384f","#2b8cbe","#f59e0b","#16a34a","#7c3aed","#e8569b"];
 function routePanel(){

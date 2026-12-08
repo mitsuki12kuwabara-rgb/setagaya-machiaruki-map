@@ -75,7 +75,49 @@ function doPost(e) {
   if (action === "ping") return json({ ok: true, backend: BACKEND_VERSION });
   if (action === "pull") return doPull();
   if (action === "push") return doPush(body);
+  if (action === "photo") return doPhoto(body);
   return json({ ok: false, error: "action" });
+}
+
+/* ---- 掲示板の写真を Google ドライブに保存して、表示できるURLを返す ----
+   dataUrl: "data:image/jpeg;base64,...."（スマホで撮った写真を縮小したもの）
+   保存先：マイドライブ内の「まちあるきマップ_掲示板写真」フォルダ（自動作成）
+   共有：リンクを知っている全員が閲覧可（地図の<img>に表示するため）           */
+function doPhoto(body) {
+  try {
+    var dataUrl = body.dataUrl || "";
+    var m = dataUrl.match(/^data:([^;]+);base64,(.*)$/);
+    if (!m) return json({ ok: false, error: "baddata" });
+    var contentType = m[1];
+    var bytes = Utilities.base64Decode(m[2]);
+    var name = (body.filename || ("board-" + (body.id || "x") + ".jpg")).toString().slice(0, 80);
+    var blob = Utilities.newBlob(bytes, contentType, name);
+
+    var folder = photoFolder();
+    // 同じ掲示板の古い写真があれば消す（id が名前に含まれる前提）
+    if (body.id) {
+      var old = folder.getFilesByName(name);
+      while (old.hasNext()) { try { old.next().setTrashed(true); } catch (e) {} }
+    }
+    var file = folder.createFile(blob);
+    try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+    var id = file.getId();
+    sheet(SHEET_HISTORY).appendRow([new Date(), (body.operator || "匿名"), "photo", 1, "board:" + (body.id || "")]);
+    // lh3 形式は <img src> で確実に表示できる
+    return json({ ok: true, backend: BACKEND_VERSION, url: "https://lh3.googleusercontent.com/d/" + id, fileId: id });
+  } catch (err) {
+    return json({ ok: false, error: "photofail", detail: String(err) });
+  }
+}
+function photoFolder() {
+  var props = PropertiesService.getScriptProperties();
+  var fid = props.getProperty("PHOTO_FOLDER_ID");
+  if (fid) { try { return DriveApp.getFolderById(fid); } catch (e) {} }
+  var name = "まちあるきマップ_掲示板写真";
+  var it = DriveApp.getFoldersByName(name);
+  var folder = it.hasNext() ? it.next() : DriveApp.createFolder(name);
+  props.setProperty("PHOTO_FOLDER_ID", folder.getId());
+  return folder;
 }
 
 function doPull() {

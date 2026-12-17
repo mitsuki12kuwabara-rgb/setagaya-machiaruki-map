@@ -411,8 +411,9 @@ var STATUS={visit:{c:"var(--visit)",t:"訪問OK"},flyer:{c:"var(--flyer)",t:"ビ
 var SCOL={visit:"#16a34a",flyer:"#2563eb",nego:"#f59e0b",candidate:"#64748b",land:"#7c3aed"};
 var KIND_ICON={bakery:"🥐",cafe:"☕",landmark:"🏁",other:"📍"};
 var KTYPE={like:{e:"❤️",c:"#e8569b",t:"すき"},danger:{e:"⚠️",c:"#e8573a",t:"あぶない"},wakuwaku:{e:"⭐",c:"#f2b705",t:"ワクワク"}};
-// 掲示板（広報板）の掲示ステータス（未掲示=赤/要確認=橙/掲示済=緑）
-var BSTATUS={todo:{c:"#dc2626",t:"未掲示"},check:{c:"#f59e0b",t:"要確認"},done:{c:"#16a34a",t:"掲示済"}};
+// 掲示板（広報板）の掲示ステータス（未掲示=赤/要確認=橙/掲示済=緑/剥がし済=青）
+var BSTATUS={todo:{c:"#dc2626",t:"未掲示"},check:{c:"#f59e0b",t:"要確認"},done:{c:"#16a34a",t:"掲示済"},removed:{c:"#2563eb",t:"剥がし済"}};
+var BORDER=["todo","check","done","removed"];  // 掲示板ステータスの表示順
 var AREA_LABEL={kami:"上町",waka:"若林"};
 
 /* ====================== 状態 ====================== */
@@ -425,7 +426,7 @@ var activePlan=null;     // 描く／編集中のプラン(=group)id
 var drawMode=false;      // 地図に手描き中か
 var drawing=false, drawPts=[], drawLine=null, drawStartId=null; // ドラッグ描画の一時状態
 var drawPan=false;       // 描く間に地図移動/ズームへ切替中か（✋動かすモード）
-var fBoard={todo:true,check:true,done:true};  // 掲示板の状態フィルタ
+var fBoard={todo:true,check:true,done:true,removed:true};  // 掲示板の状態フィルタ
 var boardMove=false;     // 掲示板の位置調整モード
 
 // 当日の訪問先（インタビュー可＝status:"visit"）の place id 一覧
@@ -646,10 +647,11 @@ function renderLegend(){
     h='<h4>プラン</h4>'+(shown.length?shown.map(function(g){return row(g.color||"#e8384f", g.name);}).join(""):'<div class="note">⚙でプランを選ぶと線が出ます</div>');
     h+='<div class="note" style="margin-top:4px">緑/紫＝使える施設<br>線＝選んだプランの道</div>';
   } else if(mode==="board"){
-    var all=list("board"); var c={todo:0,check:0,done:0}; all.forEach(function(b){c[b.status||"todo"]++;});
-    var pct=all.length?Math.round(c.done/all.length*100):0;
-    h='<h4>掲示の進捗</h4>'+row(BSTATUS.todo.c,"未掲示（"+c.todo+"）")+row(BSTATUS.check.c,"要確認（"+c.check+"）")+row(BSTATUS.done.c,"掲示済（"+c.done+"）");
-    h+='<div class="note" style="margin-top:4px">掲示済 '+c.done+'/'+all.length+'（'+pct+'%）</div>';
+    var all=list("board"); var c={todo:0,check:0,done:0,removed:0}; all.forEach(function(b){c[b.status||"todo"]++;});
+    var pctD=all.length?Math.round(c.done/all.length*100):0;
+    var pctR=all.length?Math.round(c.removed/all.length*100):0;
+    h='<h4>掲示の進捗</h4>'+row(BSTATUS.todo.c,"未掲示（"+c.todo+"）")+row(BSTATUS.check.c,"要確認（"+c.check+"）")+row(BSTATUS.done.c,"掲示済（"+c.done+"）")+row(BSTATUS.removed.c,"剥がし済（"+c.removed+"）");
+    h+='<div class="note" style="margin-top:4px">掲示済 '+c.done+'/'+all.length+'（'+pctD+'%）<br>剥がし済 '+c.removed+'/'+all.length+'（'+pctR+'%）</div>';
   } else {
     h='<h4>子どもの発見</h4>'+rowE("❤️","すき")+rowE("⚠️","あぶない")+rowE("⭐","ワクワク");
   }
@@ -951,9 +953,12 @@ function showBoard(b){
   if(b.updated_at) h+='<div class="note" style="margin-top:6px">最終更新: '+esc(b.updated_at)+(b.worker?"（"+esc(b.worker)+"）":"")+'</div>';
   if(canEdit){
     h+='<label class="fld">掲示の状態</label><div class="chips" id="bst">'+
-      ["todo","check","done"].map(function(k){return '<button class="chip '+(st===k?"":"off")+'" data-s="'+k+'"><span class="sw" style="background:'+BSTATUS[k].c+'"></span>'+BSTATUS[k].t+'</button>';}).join("")+'</div>';
+      BORDER.map(function(k){return '<button class="chip '+(st===k?"":"off")+'" data-s="'+k+'"><span class="sw" style="background:'+BSTATUS[k].c+'"></span>'+BSTATUS[k].t+'</button>';}).join("")+'</div>';
     h+='<label class="fld">メモ（任意）</label><textarea id="bmemo" placeholder="例：掲示スペースに空きあり／許可者に一言">'+esc(b.memo||"")+'</textarea>';
-    h+='<div class="btnrow"><label class="btn primary" style="text-align:center;cursor:pointer;flex:1">'+(b.photo?"📷 写真を撮り直す":"📷 写真を撮る（自動で掲示済）")+'<input type="file" accept="image/*" capture="environment" id="bphoto" hidden></label></div>';
+    var plabel = (st==="removed")
+        ? (b.photo?"📷 剥がし完了の写真を撮り直す":"📷 剥がし完了の写真を撮る（任意）")
+        : (b.photo?"📷 写真を撮り直す":"📷 写真を撮る（自動で掲示済）");
+    h+='<div class="btnrow"><label class="btn primary" style="text-align:center;cursor:pointer;flex:1">'+plabel+'<input type="file" accept="image/*" capture="environment" id="bphoto" hidden></label></div>';
     var extra="";
     if(b.photo) extra+='<button class="btn warn" id="bphotodel">写真を消す</button>';
     if(b.moved) extra+='<button class="btn ghost" id="bposreset">位置を元に戻す</button>';
@@ -965,7 +970,7 @@ function showBoard(b){
   if(canEdit){
     document.getElementById("bst").addEventListener("click",function(e){ var btn=e.target.closest(".chip"); if(!btn)return; saveBoardStatus(b.id, btn.dataset.s); });
     document.getElementById("bphoto").addEventListener("change",function(){ if(this.files&&this.files[0]) uploadBoardPhoto(b.id,this.files[0]); });
-    var del=document.getElementById("bphotodel"); if(del) del.onclick=function(){ if(confirm("この写真を消して「未掲示」に戻しますか？")) deleteBoardPhoto(b.id); };
+    var del=document.getElementById("bphotodel"); if(del) del.onclick=function(){ var msg=(st==="removed")?"この写真を消しますか？（状態は「剥がし済」のままです）":"この写真を消して「未掲示」に戻しますか？"; if(confirm(msg)) deleteBoardPhoto(b.id); };
     var rs=document.getElementById("bposreset"); if(rs) rs.onclick=function(){ resetBoardPos(b.id); };
   }
 }
@@ -974,6 +979,65 @@ function saveBoardStatus(id,s){
   var mv=boardMemoVal(); if(mv!==undefined) g.memo=mv;
   g.updated_at=nowStr(); g.worker=operator||"";
   upsert("board",id,g,false); flash((BSTATUS[s]||{}).t+" に更新しました"); closeSheet();
+  maybeFixPosition(id);   // 作業地点を記録し、掲示板とずれていれば位置修正を確認
+}
+
+/* ---- 現在地の取得と、掲示板位置のズレ修正 ---- */
+function getPos(){
+  return new Promise(function(res){
+    if(!navigator.geolocation){ res(null); return; }
+    navigator.geolocation.getCurrentPosition(
+      function(p){ res({lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy||0}); },
+      function(){ res(null); },
+      {enableHighAccuracy:true, timeout:8000, maximumAge:10000}
+    );
+  });
+}
+function distM(aLat,aLng,bLat,bLng){
+  if(aLat==null||bLat==null) return 0;
+  var R=6371000, toR=Math.PI/180;
+  var dLat=(bLat-aLat)*toR, dLng=(bLng-aLng)*toR;
+  var s=Math.sin(dLat/2)*Math.sin(dLat/2)+Math.cos(aLat*toR)*Math.cos(bLat*toR)*Math.sin(dLng/2)*Math.sin(dLng/2);
+  return 2*R*Math.asin(Math.min(1,Math.sqrt(s)));
+}
+async function maybeFixPosition(id){
+  if(!canEdit) return;
+  var rec=store[id]; if(!rec||rec.deleted) return;
+  flash("📍 現在地を確認中…");
+  var pos=await getPos();
+  if(!pos){ return; }           // 取得できない／許可されない時は静かに何もしない
+  var g=Object.assign({},store[id].data);
+  g.workLat=pos.lat; g.workLng=pos.lng; g.workAcc=Math.round(pos.acc); g.workAt=nowStr(); // 作業地点を記録
+  var d=distM(g.lat,g.lng,pos.lat,pos.lng);
+  var thr=Math.max(20, pos.acc||0);   // しきい値20m。GPS精度が粗い時は精度分を加味して誤検知を防ぐ
+  upsert("board",id,g,false);         // まず作業地点だけ保存（位置はまだ動かさない）
+  if(d>thr){
+    askFix(d, function(){
+      var g2=Object.assign({},store[id].data);
+      if(g2.oLat==null){ g2.oLat=g2.lat; g2.oLng=g2.lng; }   // 元の位置を保存（元に戻せるように）
+      g2.lat=pos.lat; g2.lng=pos.lng; g2.moved=true;
+      upsert("board",id,g2,false); flash("📍 掲示板の位置を現在地に修正しました");
+    });
+  }
+}
+function askFix(d, onYes){
+  var ov=document.createElement("div");
+  ov.style.cssText="position:fixed;inset:0;z-index:5000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:18px";
+  var card=document.createElement("div");
+  card.style.cssText="background:#fff;border-radius:16px;max-width:360px;width:100%;padding:18px;box-shadow:0 14px 44px rgba(0,0,0,.28)";
+  card.innerHTML='<div style="font-weight:800;font-size:16px;margin-bottom:8px">掲示板の位置を修正しますか？</div>'+
+    '<div style="color:#475569;font-size:13px;line-height:1.65">登録されている掲示板の位置と、いまあなたがいる場所が<b>約'+Math.round(d)+'m</b>ずれています。<br><br>'+
+    '<b style="color:#b91c1c">掲示板の目の前にいる場合だけ</b>「ここに修正」を押してください。<br>'+
+    '自宅・事務所など離れた場所から操作している時は「動かさない」を選んでください。</div>'+
+    '<div style="display:flex;gap:8px;margin-top:16px">'+
+    '<button id="fixNo" class="btn primary" style="flex:1">動かさない</button>'+
+    '<button id="fixYes" class="btn warn" style="flex:1">ここに修正</button>'+
+    '</div>';
+  ov.appendChild(card); document.body.appendChild(ov);
+  function close(){ if(ov.parentNode) ov.parentNode.removeChild(ov); }
+  ov.addEventListener("click",function(e){ if(e.target===ov) close(); });  // 外側タップ＝動かさない（安全側）
+  card.querySelector("#fixNo").onclick=close;
+  card.querySelector("#fixYes").onclick=function(){ close(); onYes(); };
 }
 function downscaleToDataURL(file,maxEdge,q){
   return new Promise(function(res){
@@ -997,24 +1061,35 @@ async function uploadBoardPhoto(id,file){
   var dataUrl=await downscaleToDataURL(file,1280,0.8);
   if(!dataUrl){ flash("画像を読み込めませんでした"); return; }
   var g=Object.assign({},store[id].data);
+  var cur=g.status||"todo";
+  var target=(cur==="removed")?"removed":"done";   // 剥がし済の時は剥がし完了写真として保持、それ以外は掲示済に
   var mv=boardMemoVal(); if(mv!==undefined) g.memo=mv;
-  g.updated_at=nowStr(); g.worker=operator||""; g.status="done";
+  g.updated_at=nowStr(); g.worker=operator||""; g.status=target;
   if(SHARED){
     flash("アップロード中…");
     try{
+      // 同じファイル名で上書き＝古い写真（貼付済みのもの）は入れ替わる
       var res=await serverCall({key:teamKey||"",action:"photo",id:id,filename:"board-"+id+".jpg",dataUrl:dataUrl});
       if(res&&res.ok&&res.url){ g.photo=res.url; }
       else { flash((res&&res.error)?res.error:"アップロードに失敗しました"); return; }
     }catch(e){ flash("通信エラー：もう一度お試しください"); return; }
   } else {
-    g.photo=dataUrl;   // この端末だけモード：ローカル保存
+    g.photo=dataUrl;   // この端末だけモード：ローカル保存（入れ替え）
   }
-  upsert("board",id,g,false); flash("📷 写真を保存（掲示済に更新）"); closeSheet();
+  upsert("board",id,g,false);
+  flash(target==="removed"?"📷 剥がし完了の写真を保存しました":"📷 写真を保存（掲示済に更新）");
+  closeSheet();
+  maybeFixPosition(id);   // 写真も作業＝位置を確認
 }
 function deleteBoardPhoto(id){
-  var g=Object.assign({},store[id].data); g.photo=""; g.status="todo";
+  var g=Object.assign({},store[id].data); var cur=g.status||"todo"; g.photo="";
   g.updated_at=nowStr(); g.worker=operator||"";
-  upsert("board",id,g,false); flash("写真を消して未掲示に戻しました"); closeSheet();
+  if(cur==="removed"){
+    upsert("board",id,g,false); flash("写真を消しました（剥がし済のまま）"); closeSheet();
+  } else {
+    g.status="todo";
+    upsert("board",id,g,false); flash("写真を消して未掲示に戻しました"); closeSheet();
+  }
 }
 function resetBoardPos(id){
   var g=Object.assign({},store[id].data);
@@ -1022,17 +1097,20 @@ function resetBoardPos(id){
   upsert("board",id,g,false); flash("位置を元に戻しました"); closeSheet();
 }
 function boardPanel(){
-  var all=list("board"), c={todo:0,check:0,done:0};
+  var all=list("board"), c={todo:0,check:0,done:0,removed:0};
   all.forEach(function(b){ c[b.status||"todo"]++; });
-  var pct=all.length?Math.round(c.done/all.length*100):0;
-  var h='<p class="note">広報板のビラ掲示の進捗を管理できます（上町27＋若林16＝計'+all.length+'基）。状態で絞り込めます。</p>';
-  h+='<div style="height:10px;background:#e6ebf2;border-radius:6px;overflow:hidden;margin:8px 0 4px"><div style="height:100%;width:'+pct+'%;background:'+BSTATUS.done.c+';border-radius:6px"></div></div>';
-  h+='<div class="note" style="margin-bottom:8px">掲示済 <b style="color:var(--ink)">'+c.done+'</b> / '+all.length+' 基（<b style="color:var(--ink)">'+pct+'%</b>）</div>';
-  h+='<div class="chips" id="bf">'+["todo","check","done"].map(function(k){
+  var pctD=all.length?Math.round(c.done/all.length*100):0;
+  var pctR=all.length?Math.round(c.removed/all.length*100):0;
+  var h='<p class="note">広報板のビラ掲示・剥がしの進捗を管理できます（上町27＋若林16＝計'+all.length+'基）。状態で絞り込めます。</p>';
+  h+='<div style="height:10px;background:#e6ebf2;border-radius:6px;overflow:hidden;margin:8px 0 4px"><div style="height:100%;width:'+pctD+'%;background:'+BSTATUS.done.c+';border-radius:6px"></div></div>';
+  h+='<div class="note" style="margin-bottom:2px">掲示済 <b style="color:var(--ink)">'+c.done+'</b> / '+all.length+' 基（<b style="color:var(--ink)">'+pctD+'%</b>）</div>';
+  h+='<div style="height:10px;background:#e6ebf2;border-radius:6px;overflow:hidden;margin:2px 0 4px"><div style="height:100%;width:'+pctR+'%;background:'+BSTATUS.removed.c+';border-radius:6px"></div></div>';
+  h+='<div class="note" style="margin-bottom:8px">剥がし済 <b style="color:var(--ink)">'+c.removed+'</b> / '+all.length+' 基（<b style="color:var(--ink)">'+pctR+'%</b>）</div>';
+  h+='<div class="chips" id="bf">'+BORDER.map(function(k){
      return '<button class="chip '+(fBoard[k]?"":"off")+'" data-k="'+k+'"><span class="sw" style="background:'+BSTATUS[k].c+'"></span>'+BSTATUS[k].t+'（'+c[k]+'）</button>';}).join("")+'</div>';
   if(canEdit){
     h+='<div class="btnrow"><button class="btn '+(boardMove?"warn":"ghost")+'" id="bmove" style="width:100%">'+(boardMove?"✓ 位置調整モード中（押して終了）":"📍 ピンの位置を調整する")+'</button></div>';
-    h+='<div class="hint">掲示板をタップ→状態（未掲示／要確認／掲示済）や写真を記録。写真を撮ると自動で「掲示済」になります。位置がずれていたら「位置を調整する」をONにしてピンをドラッグ。</div>';
+    h+='<div class="hint">掲示板をタップ→状態（未掲示／要確認／掲示済／剥がし済）や写真を記録。写真を撮ると自動で「掲示済」に（剥がし済の時は剥がし完了写真として入れ替え）。状態を変えると現在地を取得し、掲示板と離れていれば「位置を修正しますか？」と確認します（現地にいる時だけ『はい』）。手動で直したい時は「位置を調整する」をONにしてピンをドラッグ。</div>';
   } else {
     h+='<div class="hint">記録・編集には右上の「🔑 合言葉」でログインしてください。見るだけなら状態で絞り込めます。</div>';
   }

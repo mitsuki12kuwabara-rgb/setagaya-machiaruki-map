@@ -167,6 +167,30 @@ textarea{min-height:64px;resize:vertical}
 #splash .stap{font-size:11px;color:#4a8a63;animation:sfade .5s .9s both}
 @keyframes spop{0%{transform:scale(.4);opacity:0}100%{transform:scale(1);opacity:1}}
 @keyframes sfade{0%{transform:translateY(8px);opacity:0}100%{transform:translateY(0);opacity:1}}
+/* 子ども地図：種類の説明・写真えらびグリッド */
+.typebtns button small{font-weight:600;font-size:10px;color:var(--sub);line-height:1.2}
+.pgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.pcard{position:relative;border:3px solid transparent;border-radius:12px;overflow:hidden;background:#eef1f5;padding:0;cursor:pointer;min-height:96px;display:flex;flex-direction:column}
+.pcard img{width:100%;height:68px;object-fit:cover;display:block}
+.pcard small{font-size:9.5px;line-height:1.2;padding:3px 4px;color:var(--ink);text-align:left;overflow:hidden;flex:1}
+.pcard .pt{position:absolute;top:3px;left:3px;font-size:13px;background:#fff;border-radius:999px;padding:0 4px;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.pcard.on{border-color:#16a34a}
+.pcard.on:after{content:"✓";position:absolute;top:3px;right:3px;background:#16a34a;color:#fff;width:18px;height:18px;border-radius:50%;font-size:12px;font-weight:900;display:flex;align-items:center;justify-content:center}
+.fld input[type=text],input.fld2{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;font-size:15px;box-sizing:border-box}
+/* 自分だけの地図：印刷 */
+#printArea{display:none}
+@media print{
+  body *{visibility:hidden}
+  #printArea,#printArea *{visibility:visible}
+  #printArea{display:block;position:absolute;left:0;top:0;width:100%;padding:12px;box-sizing:border-box}
+  #printArea h1{font-size:20px;margin:0 0 10px;color:#14532d}
+  #printArea .pwrap{display:flex;flex-direction:column;gap:14px}
+  #printArea .pitem{break-inside:avoid;border:1px solid #bbb;border-radius:10px;overflow:hidden}
+  #printArea .pitem img{width:100%;max-height:380px;object-fit:cover;display:block}
+  #printArea .plabel{color:#fff;font-weight:800;padding:5px 10px;font-size:13px}
+  #printArea .pcomment{padding:8px 10px;font-size:14px;line-height:1.5}
+  #printArea .pfoot{margin-top:12px;font-size:11px;color:#666;text-align:center}
+}
 </style>
 </head>
 <body>
@@ -420,6 +444,12 @@ var AREA_LABEL={kami:"上町",waka:"若林"};
 var mode="coop";
 var fCoop={visit:true,flyer:true,nego:true,candidate:true};
 var fKids={like:true,danger:true,wakuwaku:true,group:"all"};
+var kidsMove=false;      // 子ども地図：ピン位置なおしモード
+var myView=null;         // 「自分だけの地図」表示中のペイロード {n,p:[{t,c,u,a,o}]}
+// 子どもの発見タイプの説明（当日イベントの言い回し）
+var KDESC={like:"どんな街かわかる",wakuwaku:"サンタに自慢したい",danger:"危ないと思った"};
+// 自分の地図づくりの一時状態
+var mmName="",mmGroup="",mmPick=[],pendingPhotoFile=null;
 var routeShow={};        // groupId -> bool
 var addMode=null;        // "place" | "discovery" | null
 var activePlan=null;     // 描く／編集中のプラン(=group)id
@@ -550,6 +580,7 @@ function roadFollow(A,guide,B){
 /* ====================== 描画 ====================== */
 function render(){
   layer.clearLayers();
+  if(myView){ renderMyView(); var lg=document.getElementById("legend"); if(lg) lg.innerHTML='<h4>🗺️ '+esc(myView.n)+'の地図</h4><div class="note">えらんだ '+myView.p.length+' まい</div>'; return; }
   if(mode==="coop") renderCoop();
   else if(mode==="route") renderRoute();
   else if(mode==="board") renderBoard();
@@ -611,9 +642,23 @@ function renderKids(){
     if(!fKids[d.type]) return;
     if(fKids.group!=="all" && d.groupId!==fKids.group) return;
     var t=KTYPE[d.type]||KTYPE.like;
-    var m=L.marker([d.lat,d.lng],{icon:kidIcon(t.c,t.e)}).addTo(layer);
-    m.on("click",function(){ showDiscovery(d); });
+    var m=L.marker([d.lat,d.lng],{icon:kidIcon(t.c,t.e),draggable:(kidsMove&&canEdit)}).addTo(layer);
+    if(kidsMove&&canEdit){
+      m.on("dragend",function(e){ var ll=e.target.getLatLng(); var g=Object.assign({},store[d.id].data);
+        g.lat=ll.lat; g.lng=ll.lng; g.moved=true; upsert("discovery",d.id,g,false); flash("📍 位置を保存しました"); });
+    } else {
+      m.on("click",function(){ showDiscovery(d); });
+    }
   });
+}
+function renderMyView(){
+  if(!myView) return; var pts=[];
+  (myView.p||[]).forEach(function(it){ if(it.a==null) return; var t=KTYPE[it.t]||KTYPE.like;
+    var m=L.marker([it.a,it.o],{icon:kidIcon(t.c,t.e)}).addTo(layer);
+    m.on("click",function(){ openSheet("しゃしん",'<span class="badge" style="background:'+t.c+'">'+t.e+' '+t.t+'</span>'+(it.u?'<div style="margin-top:10px"><img src="'+esc(it.u)+'" style="width:100%;border-radius:12px;display:block"></div>':'')+(it.c?'<div class="kv" style="margin-top:8px"><span class="k">コメント</span><span>'+esc(it.c)+'</span></div>':'')); });
+    pts.push([it.a,it.o]);
+  });
+  if(pts.length){ try{ map.fitBounds(pts,{padding:[70,70],maxZoom:17}); }catch(e){} }
 }
 function renderBoard(){
   list("board").forEach(function(b){
@@ -663,7 +708,7 @@ function renderLegend(){
 /* ====================== モード切替 ====================== */
 function setMode(m){
   if(drawMode) exitDraw(true);   // 描画中に切り替えたら必ず地図操作を元に戻す
-  mode=m; addMode=null; activePlan=null; boardMove=false;
+  mode=m; addMode=null; activePlan=null; boardMove=false; kidsMove=false; myView=null;
   hideAddbar(); clearPlaceMarker();
   Array.prototype.forEach.call(document.querySelectorAll(".tab"),function(t){ t.classList.toggle("active",t.dataset.mode===m); });
   render(); closeSheet(); refreshAddFab();
@@ -701,13 +746,21 @@ function showPlace(p, group){
 
 function showDiscovery(d){
   var t=KTYPE[d.type]||KTYPE.like; var g=d.groupId?(store[d.groupId]&&store[d.groupId].data.name):"";
-  var h='<span class="badge" style="background:'+t.c+'">'+t.e+' '+t.t+'</span>';
+  var h='<span class="badge" style="background:'+t.c+'">'+t.e+' '+t.t+'</span>'+(KDESC[d.type]?' <span class="note">（'+KDESC[d.type]+'）</span>':'');
+  if(d.photo) h+='<div style="margin-top:10px"><img src="'+esc(d.photo)+'" alt="写真" style="width:100%;border-radius:12px;display:block"></div>';
   h+='<div class="kv" style="margin-top:10px"><span class="k">コメント</span><span>'+esc(d.comment||"（なし）")+'</span></div>';
   if(g) h+='<div class="kv"><span class="k">グループ</span><span>'+esc(g)+'</span></div>';
   if(d.by) h+='<div class="kv"><span class="k">記録者</span><span>'+esc(d.by)+'</span></div>';
-  if(canEdit){ h+='<div class="btnrow"><button class="btn warn" id="delDisc">削除</button></div>'; }
+  if(canEdit){
+    h+='<div class="btnrow"><label class="btn primary" style="text-align:center;cursor:pointer;flex:1">'+(d.photo?"📷 写真を撮り直す":"📷 写真を撮る")+'<input type="file" accept="image/*" capture="environment" id="dphoto2" hidden></label></div>';
+    h+='<div class="btnrow"><button class="btn warn" id="delDisc">削除</button></div>';
+    h+='<div class="hint">位置がずれていたら、絞り込み（⚙）→「ピンの位置をなおす」をONにして、このピンをドラッグできます。</div>';
+  }
   openSheet("子どもの発見", h);
-  var dd=document.getElementById("delDisc"); if(dd) dd.onclick=function(){ if(confirm("この発見を削除しますか？")){ upsert("discovery",d.id,store[d.id].data,true); closeSheet(); } };
+  if(canEdit){
+    document.getElementById("dphoto2").addEventListener("change",function(){ if(this.files&&this.files[0]) uploadDiscoveryPhoto(d.id,this.files[0]); });
+    var dd=document.getElementById("delDisc"); if(dd) dd.onclick=function(){ if(confirm("この発見を削除しますか？")){ upsert("discovery",d.id,store[d.id].data,true); closeSheet(); } };
+  }
 }
 
 /* ====================== 追加・編集フォーム ====================== */
@@ -746,7 +799,7 @@ function placeForm(p){
 var placeMarker=null;
 function clearPlaceMarker(){ if(placeMarker){ map.removeLayer(placeMarker); placeMarker=null; } }
 function startAddPlace(){ beginPlace("place"); }
-function startAddDiscovery(){ beginPlace("discovery"); }
+function startAddDiscovery(){ if(!canEdit){ needLogin(); return; } discoveryForm(); }
 function beginPlace(kind){
   if(!canEdit){ needLogin(); return; }
   closeSheet(); clearPlaceMarker(); addMode=kind;
@@ -897,6 +950,129 @@ function discoveryFormAt(lat,lng){
   };
 }
 
+/* 発見を記録（写真→現在地GPSにピン） */
+function discoveryForm(){
+  var gs=list("group"); pendingPhotoFile=null;
+  var h='<label class="fld">どんな発見？</label><div class="typebtns" id="dtype">'+
+    '<button data-t="like" class="sel"><span class="e">❤️</span>すき<small>'+KDESC.like+'</small></button>'+
+    '<button data-t="wakuwaku"><span class="e">⭐</span>ワクワク<small>'+KDESC.wakuwaku+'</small></button>'+
+    '<button data-t="danger"><span class="e">⚠️</span>あぶない<small>'+KDESC.danger+'</small></button></div>';
+  h+='<label class="fld">写真（任意・子どものお願いで撮影）</label>';
+  h+='<div class="btnrow"><label class="btn primary" style="text-align:center;cursor:pointer;flex:1" id="dplbl">📷 写真を撮る<input type="file" accept="image/*" capture="environment" id="d_photo" hidden></label></div>';
+  h+='<div class="note" id="dpprev"></div>';
+  h+='<label class="fld">コメント（子どもの言葉そのままでOK）</label><textarea id="d_comment" placeholder="例：おはなが きれいだった"></textarea>';
+  h+='<label class="fld">グループ</label><select id="d_group">'+gs.map(function(g){return '<option value="'+g.id+'">'+esc(g.name)+'</option>';}).join("")+'<option value="">（なし）</option></select>';
+  h+='<div class="hint">「記録する」を押すと、いまいる場所（GPS）にピンを立てて保存します。ずれていたら⚙→「ピンの位置をなおす」でドラッグできます。</div>';
+  h+='<div class="btnrow"><button class="btn ghost" id="d_cancel">やめる</button><button class="btn primary" id="d_save">記録する</button></div>';
+  openSheet("発見を記録", h);
+  var sel="like";
+  document.getElementById("dtype").addEventListener("click",function(e){ var b=e.target.closest("button"); if(!b)return;
+    sel=b.dataset.t; Array.prototype.forEach.call(this.children,function(c){c.classList.toggle("sel",c===b);}); });
+  document.getElementById("d_photo").addEventListener("change",function(){ if(this.files&&this.files[0]){ pendingPhotoFile=this.files[0];
+    document.getElementById("dpprev").textContent="✓ 写真を1枚えらびました"; document.getElementById("dplbl").firstChild.nodeValue="📷 写真を撮り直す"; } });
+  document.getElementById("d_cancel").onclick=closeSheet;
+  document.getElementById("d_save").onclick=async function(){
+    var comment=document.getElementById("d_comment").value.trim(), groupId=document.getElementById("d_group").value, file=pendingPhotoFile;
+    flash("📍 現在地を取得中…");
+    var pos=await getPos();
+    var c=pos?{lat:pos.lat,lng:pos.lng}:{lat:map.getCenter().lat,lng:map.getCenter().lng};
+    var id="d-"+Date.now().toString(36);
+    var data={ type:sel, lat:c.lat, lng:c.lng, comment:comment, groupId:groupId, by:operator||"匿名", ts:Date.now(), photo:"", gps:!!pos };
+    upsert("discovery",id,data,false); closeSheet();
+    flash(pos?"発見を記録しました":"GPSが取れず地図の中心に置きました。ドラッグで直せます");
+    if(file) uploadDiscoveryPhoto(id,file);
+  };
+}
+async function uploadDiscoveryPhoto(id,file){
+  flash("画像を準備中…");
+  var dataUrl=await downscaleToDataURL(file,1280,0.8);
+  if(!dataUrl){ flash("画像を読み込めませんでした"); return; }
+  if(!store[id]){ return; }
+  var g=Object.assign({},store[id].data);
+  if(SHARED){
+    flash("写真をアップロード中…");
+    try{
+      var res=await serverCall({key:teamKey||"",action:"photo",id:id,filename:"disc-"+id+".jpg",dataUrl:dataUrl});
+      if(res&&res.ok&&res.url){ g.photo=res.url; } else { flash((res&&res.error)?res.error:"写真の保存に失敗しました"); return; }
+    }catch(e){ flash("通信エラー：写真は後で撮り直せます"); return; }
+  } else { g.photo=dataUrl; }
+  upsert("discovery",id,g,false); flash("📷 写真を保存しました");
+}
+
+/* ====================== 「自分だけの地図」 ====================== */
+function b64enc(obj){ try{ return btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,""); }catch(e){ return ""; } }
+function b64dec(s){ try{ s=s.replace(/-/g,"+").replace(/_/g,"/"); return JSON.parse(decodeURIComponent(escape(atob(s)))); }catch(e){ return null; } }
+function copyText(t){ try{ if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(t).then(function(){flash("リンクをコピーしました");},function(){ prompt("このリンクをコピーしてください",t); }); } else { prompt("このリンクをコピーしてください",t); } }catch(e){ prompt("このリンクをコピーしてください",t); } }
+function makeMyMap(){
+  if(!canEdit){ needLogin(); return; }
+  var gs=list("group"); if(!gs.length){ flash("先にグループが必要です"); return; }
+  mmName=""; mmGroup=""; mmPick=[];
+  var h='<p class="note">子どもの「自分だけの地図」を作ります。名前とグループをえらび、写真を3枚までえらびます。</p>';
+  h+='<label class="fld">こどもの名前</label><input type="text" id="mm_name" class="fld2" placeholder="例：はなこ">';
+  h+='<label class="fld">グループ</label><select id="mm_group">'+gs.map(function(g,i){return '<option value="'+g.id+'"'+((fKids.group!=="all"&&fKids.group===g.id)||(fKids.group==="all"&&i===0)?" selected":"")+'>'+esc(g.name)+'</option>';}).join("")+'</select>';
+  h+='<div class="btnrow"><button class="btn ghost" id="mm_cancel">やめる</button><button class="btn primary" id="mm_next">写真をえらぶ →</button></div>';
+  openSheet("🗺️ 自分だけの地図をつくる", h);
+  document.getElementById("mm_cancel").onclick=closeSheet;
+  document.getElementById("mm_next").onclick=function(){ mmName=document.getElementById("mm_name").value.trim(); mmGroup=document.getElementById("mm_group").value;
+    if(!mmName){ flash("名前を入れてください"); return; } pickPhotos(); };
+}
+function pickPhotos(){
+  var all=list("discovery").filter(function(d){ return d.photo && d.groupId===mmGroup; });
+  if(!all.length){ openSheet(mmName+"の地図：写真をえらぶ",'<div class="hint">このグループの写真つきの発見がまだありません。先に「発見を記録」で写真を撮ってください。</div><div class="btnrow"><button class="btn ghost" id="mm_back">← もどる</button></div>');
+    document.getElementById("mm_back").onclick=makeMyMap; return; }
+  mmPick=mmPick.filter(function(id){ return all.some(function(d){return d.id===id;}); });
+  var h='<p class="note">すきな写真を<b>3枚まで</b>タップしてえらぶ。</p>';
+  h+='<div class="pgrid" id="mm_grid">'+all.map(function(d){ var t=KTYPE[d.type]||KTYPE.like;
+     return '<button class="pcard'+(mmPick.indexOf(d.id)>-1?" on":"")+'" data-id="'+d.id+'"><img src="'+esc(d.photo)+'" alt=""><span class="pt">'+t.e+'</span><small>'+esc((d.comment||"").slice(0,18))+'</small></button>'; }).join("")+'</div>';
+  h+='<div class="note" id="mm_count" style="margin-top:8px"></div>';
+  h+='<div class="btnrow"><button class="btn ghost" id="mm_back">← もどる</button><button class="btn primary" id="mm_make">この地図をつくる</button></div>';
+  openSheet(mmName+"の地図：写真をえらぶ", h);
+  function upd(){ document.getElementById("mm_count").textContent="えらんだ写真："+mmPick.length+" / 3"; }
+  upd();
+  document.getElementById("mm_grid").addEventListener("click",function(e){ var b=e.target.closest(".pcard"); if(!b)return; var id=b.dataset.id; var i=mmPick.indexOf(id);
+    if(i>-1){ mmPick.splice(i,1); b.classList.remove("on"); } else { if(mmPick.length>=3){ flash("3枚までです"); return; } mmPick.push(id); b.classList.add("on"); } upd(); });
+  document.getElementById("mm_back").onclick=makeMyMap;
+  document.getElementById("mm_make").onclick=function(){ if(!mmPick.length){ flash("1枚はえらんでください"); return; } saveMyMap(); };
+}
+function saveMyMap(){
+  var id="m-"+Date.now().toString(36);
+  var data={ childName:mmName, groupId:mmGroup, picks:mmPick.slice(), by:operator||"匿名", ts:Date.now() };
+  upsert("mymap",id,data,false); flash("🗺️ "+mmName+"の地図をつくりました");
+  openMyMapById(id);
+}
+function listMyMaps(){
+  var ms=list("mymap").sort(function(a,b){return (b.ts||0)-(a.ts||0);});
+  var h=ms.length?'<p class="note">作った「自分だけの地図」の一覧です。タップで開きます。</p>':'<div class="hint">まだありません。'+(canEdit?'「🗺️ 自分の地図をつくる」から作成できます。':'記録はログインした大学生の端末で作成します。')+'</div>';
+  h+='<div id="mm_list">'+ms.map(function(m){ var g=(store[m.groupId]&&store[m.groupId].data.name)||""; return '<button class="btn ghost" style="width:100%;text-align:left;margin:5px 0" data-id="'+m.id+'">🗺️ '+esc(m.childName)+' <small style="color:var(--sub);font-weight:600">'+esc(g)+'・'+((m.picks&&m.picks.length)||0)+'枚</small></button>'; }).join("")+'</div>';
+  openSheet("👀 みんなの自分地図", h);
+  var lst=document.getElementById("mm_list"); if(lst) lst.addEventListener("click",function(e){ var b=e.target.closest("button[data-id]"); if(!b)return; openMyMapById(b.dataset.id); });
+}
+function payloadFromMyMap(m){
+  var p=[]; (m.picks||[]).forEach(function(did){ var r=store[did]; if(r&&r.kind==="discovery"&&!r.deleted&&r.data&&r.data.photo){ var d=r.data; p.push({t:d.type,c:d.comment||"",u:d.photo,a:d.lat,o:d.lng}); } });
+  return { n:m.childName, p:p };
+}
+function openMyMapById(id){ var rec=store[id]; if(!rec||rec.deleted){ flash("地図が見つかりません"); return; } openMyMapView(payloadFromMyMap(rec.data), {mymapId:id}); }
+function openMyMapView(payload, opt){
+  opt=opt||{}; myView=payload; render();
+  var h='<p class="note"><b>'+esc(payload.n)+'</b> がえらんだ '+payload.p.length+' まいの地図です。</p>';
+  h+=payload.p.map(function(it){ var t=KTYPE[it.t]||KTYPE.like; return '<div style="margin:10px 0"><span class="badge" style="background:'+t.c+'">'+t.e+' '+t.t+'</span>'+(it.u?'<div style="margin-top:6px"><img src="'+esc(it.u)+'" style="width:100%;border-radius:12px;display:block"></div>':'')+(it.c?'<div class="note" style="margin-top:4px">'+esc(it.c)+'</div>':'')+'</div>'; }).join("");
+  h+='<div class="btnrow"><button class="btn primary" id="mv_share" style="flex:1">🔗 共有リンク</button><button class="btn ghost" id="mv_print" style="flex:1">🖨️ 印刷</button></div>';
+  h+='<div class="btnrow"><button class="btn ghost" id="mv_back">ふつうの地図にもどる</button>'+((opt.mymapId&&canEdit)?'<button class="btn warn" id="mv_del">この地図を消す</button>':'')+'</div>';
+  openSheet("🗺️ "+payload.n+"の地図", h);
+  document.getElementById("mv_share").onclick=function(){ copyText(location.origin+location.pathname+"?mymap="+b64enc(payload)); };
+  document.getElementById("mv_print").onclick=function(){ printMyMap(payload); };
+  document.getElementById("mv_back").onclick=exitMyView;
+  var dl=document.getElementById("mv_del"); if(dl) dl.onclick=function(){ if(confirm("この自分地図を消しますか？（写真や発見は消えません）")){ upsert("mymap",opt.mymapId,store[opt.mymapId].data,true); exitMyView(); } };
+}
+function exitMyView(){ myView=null; try{ if(location.search){ history.replaceState(null,"",location.pathname); } }catch(e){} closeSheet(); setMode(mode||"kids"); }
+function printMyMap(payload){
+  var pa=document.getElementById("printArea"); if(!pa) return;
+  var h='<h1>'+esc(payload.n)+' の まちあるき地図</h1><div class="pwrap">';
+  h+=payload.p.map(function(it){ var t=KTYPE[it.t]||KTYPE.like; return '<div class="pitem"><div class="plabel" style="background:'+t.c+'">'+t.e+' '+t.t+(KDESC[it.t]?'（'+KDESC[it.t]+'）':'')+'</div>'+(it.u?'<img src="'+esc(it.u)+'">':'')+(it.c?'<div class="pcomment">'+esc(it.c)+'</div>':'')+'</div>'; }).join("");
+  h+='</div><div class="pfoot">サンタさんからのおねがい まちあるき・世田谷区 2026.12.20</div>';
+  pa.innerHTML=h; setTimeout(function(){ window.print(); }, 60);
+}
+
 /* ====================== フィルタ / ルート編集 パネル ====================== */
 document.getElementById("filterFab").addEventListener("click",function(){
   if(mode==="coop") coopFilterPanel();
@@ -926,13 +1102,23 @@ function kidsFilterPanel(){
   var h='<p class="note">表示する発見の種類とグループを選べます。</p><div class="chips" id="kf">'+
     Object.keys(KTYPE).map(function(k){return '<button class="chip '+(fKids[k]?"":"off")+'" data-k="'+k+'">'+KTYPE[k].e+' '+KTYPE[k].t+'</button>';}).join("")+'</div>';
   h+='<label class="fld">グループ</label><select id="kg"><option value="all">すべて</option>'+gs.map(function(g){return '<option value="'+g.id+'"'+(fKids.group===g.id?" selected":"")+'>'+esc(g.name)+'</option>';}).join("")+'</select>';
-  if(canEdit) h+='<div class="btnrow"><button class="btn primary" id="addDiscBtn">＋ 発見を記録</button></div>';
-  else h+='<div class="hint">記録するには、右上の「🔑 合言葉」でログインしてください。</div>';
+  if(canEdit){
+    h+='<div class="btnrow"><button class="btn primary" id="addDiscBtn">＋ 発見を記録（写真）</button></div>';
+    h+='<div class="btnrow"><button class="btn '+(kidsMove?"warn":"ghost")+'" id="kmove" style="width:100%">'+(kidsMove?"✓ 位置なおしモード中（押して終了）":"📍 ピンの位置をなおす")+'</button></div>';
+  } else {
+    h+='<div class="hint">記録するには、右上の「🔑 合言葉」でログインしてください。</div>';
+  }
+  h+='<label class="fld">自分だけの地図</label><div class="btnrow">'+
+     (canEdit?'<button class="btn primary" id="mkMap" style="flex:1">🗺️ つくる</button>':'')+
+     '<button class="btn ghost" id="seeMap" style="flex:1">👀 見る</button></div>';
   openSheet("子ども地図を絞り込む", h);
   document.getElementById("kf").addEventListener("click",function(e){ var b=e.target.closest(".chip"); if(!b)return;
     fKids[b.dataset.k]=!fKids[b.dataset.k]; b.classList.toggle("off"); render(); });
   document.getElementById("kg").addEventListener("change",function(){ fKids.group=this.value; render(); });
   var ab=document.getElementById("addDiscBtn"); if(ab) ab.onclick=function(){ closeSheet(); startAddDiscovery(); };
+  var km=document.getElementById("kmove"); if(km) km.onclick=function(){ kidsMove=!kidsMove; render(); kidsFilterPanel(); };
+  var mk=document.getElementById("mkMap"); if(mk) mk.onclick=function(){ closeSheet(); makeMyMap(); };
+  var sm=document.getElementById("seeMap"); if(sm) sm.onclick=function(){ closeSheet(); listMyMaps(); };
 }
 
 /* ====================== 掲示板（広報板）====================== */
@@ -1221,6 +1407,8 @@ function updateLoginUI(){
 
 /* ====================== 起動 ====================== */
 recFromSeed(); loadLocal(); updateLoginUI(); render();
+/* 共有された「自分だけの地図」リンク（?mymap=...）を開く（ログイン不要・自己完結） */
+(function(){ try{ var mm=new URLSearchParams(location.search).get("mymap"); if(mm){ var pl=b64dec(mm); if(pl&&pl.p){ openMyMapView(pl,{shared:true}); } } }catch(e){} })();
 if(SHARED){
   // 閲覧は誰でも可。編集は毎回ログイン（合言葉入力）が必要
   pullServer();
@@ -1232,5 +1420,6 @@ if(SHARED){
 window.__M={map:map,store:store,render:render};
 })();
 </script>
+<div id="printArea"></div>
 </body>
 </html>

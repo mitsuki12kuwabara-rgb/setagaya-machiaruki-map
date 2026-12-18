@@ -443,13 +443,20 @@ var AREA_LABEL={kami:"上町",waka:"若林"};
 /* ====================== 状態 ====================== */
 var mode="coop";
 var fCoop={visit:true,flyer:true,nego:true,candidate:true};
-var fKids={like:true,danger:true,wakuwaku:true,group:"all"};
+var fKids={like:true,danger:true,wakuwaku:true,child:"all"};
 var kidsMove=false;      // 子ども地図：ピン位置なおしモード
 var myView=null;         // 「自分だけの地図」表示中のペイロード {n,p:[{t,c,u,a,o}]}
 // 子どもの発見タイプの説明（当日イベントの言い回し）
 var KDESC={like:"どんな街かわかる",wakuwaku:"サンタに自慢したい",danger:"危ないと思った"};
 // 自分の地図づくりの一時状態
-var mmName="",mmGroup="",mmPick=[],pendingPhotoFile=null;
+var mmName="",mmChild="",mmPick=[],pendingPhotoFile=null;
+// 子ども名簿（kind="child"：全端末で共有）。前回えらんだ子は端末に覚えておく（省略用）。
+var LS_LASTCHILD="machiaruki_lastchild";
+var lastChildId=localStorage.getItem(LS_LASTCHILD)||"";
+function childList(){ return list("child").sort(function(a,b){ return (a.ts||0)-(b.ts||0); }); }
+function childName(id){ var r=store[id]; return (r&&r.kind==="child"&&!r.deleted)?(r.data.name||""):""; }
+function rememberChild(id){ lastChildId=id||""; try{ localStorage.setItem(LS_LASTCHILD,lastChildId); }catch(e){} }
+function defaultChildId(){ var cs=childList(); if(!cs.length) return ""; if(lastChildId&&childName(lastChildId)) return lastChildId; return cs[0].id; }
 var routeShow={};        // groupId -> bool
 var addMode=null;        // "place" | "discovery" | null
 var activePlan=null;     // 描く／編集中のプラン(=group)id
@@ -640,7 +647,7 @@ function renderRoute(){
 function renderKids(){
   list("discovery").forEach(function(d){
     if(!fKids[d.type]) return;
-    if(fKids.group!=="all" && d.groupId!==fKids.group) return;
+    if(fKids.child!=="all" && d.childId!==fKids.child) return;
     var t=KTYPE[d.type]||KTYPE.like;
     var m=L.marker([d.lat,d.lng],{icon:kidIcon(t.c,t.e),draggable:(kidsMove&&canEdit)}).addTo(layer);
     if(kidsMove&&canEdit){
@@ -745,11 +752,11 @@ function showPlace(p, group){
 }
 
 function showDiscovery(d){
-  var t=KTYPE[d.type]||KTYPE.like; var g=d.groupId?(store[d.groupId]&&store[d.groupId].data.name):"";
+  var t=KTYPE[d.type]||KTYPE.like; var cn=d.childId?childName(d.childId):(d.childName||"");
   var h='<span class="badge" style="background:'+t.c+'">'+t.e+' '+t.t+'</span>'+(KDESC[d.type]?' <span class="note">（'+KDESC[d.type]+'）</span>':'');
   if(d.photo) h+='<div style="margin-top:10px"><img src="'+esc(d.photo)+'" alt="写真" style="width:100%;border-radius:12px;display:block"></div>';
-  h+='<div class="kv" style="margin-top:10px"><span class="k">コメント</span><span>'+esc(d.comment||"（なし）")+'</span></div>';
-  if(g) h+='<div class="kv"><span class="k">グループ</span><span>'+esc(g)+'</span></div>';
+  if(cn) h+='<div class="kv" style="margin-top:10px"><span class="k">だれの</span><span>'+esc(cn)+'</span></div>';
+  h+='<div class="kv"'+(cn?"":' style="margin-top:10px"')+'><span class="k">コメント</span><span>'+esc(d.comment||"（なし）")+'</span></div>';
   if(d.by) h+='<div class="kv"><span class="k">記録者</span><span>'+esc(d.by)+'</span></div>';
   if(canEdit){
     h+='<div class="btnrow"><label class="btn primary" style="text-align:center;cursor:pointer;flex:1">'+(d.photo?"📷 写真を撮り直す":"📷 写真を撮る")+'<input type="file" accept="image/*" capture="environment" id="dphoto2" hidden></label></div>';
@@ -821,11 +828,11 @@ function confirmPlace(){
   if(!placeMarker){ cancelPlace(); return; }
   var ll=placeMarker.getLatLng(), kind=addMode;
   addMode=null; clearPlaceMarker(); hideAddbar();
-  if(kind==="discovery") discoveryFormAt(ll.lat,ll.lng); else placeFormAt(ll.lat,ll.lng);
+  placeFormAt(ll.lat,ll.lng);
 }
 
 map.on("click",function(e){
-  if((addMode==="place"||addMode==="discovery") && placeMarker){ placeMarker.setLatLng(e.latlng); }
+  if(addMode==="place" && placeMarker){ placeMarker.setLatLng(e.latlng); }
 });
 
 /* === 手描きでルート（プラン）を作る：施設→施設へドラッグ、道路に沿わせて記録 === */
@@ -928,59 +935,103 @@ function undoSeg(){
   mc.addEventListener("touchend",onDrawUp,{capture:true,passive:false});
 })();
 function placeFormAt(lat,lng){ placeForm({lat:lat,lng:lng}); }
-function discoveryFormAt(lat,lng){
-  var gs=list("group");
-  var h='<label class="fld">どんな発見？</label>'+
-    '<div class="typebtns" id="dtype">'+
-    '<button data-t="like" class="sel"><span class="e">❤️</span>すき</button>'+
-    '<button data-t="danger"><span class="e">⚠️</span>あぶない</button>'+
-    '<button data-t="wakuwaku"><span class="e">⭐</span>ワクワク</button></div>';
-  h+='<label class="fld">コメント（子どもの言葉そのままでOK）</label><textarea id="d_comment" placeholder="例：おはなが きれいだった"></textarea>';
-  h+='<label class="fld">グループ</label><select id="d_group">'+gs.map(function(g){return '<option value="'+g.id+'">'+esc(g.name)+'</option>';}).join("")+'<option value="">（なし）</option></select>';
-  h+='<div class="btnrow"><button class="btn ghost" id="d_cancel">やめる</button><button class="btn primary" id="d_save">記録する</button></div>';
-  openSheet("発見を記録", h);
-  var sel="like";
-  document.getElementById("dtype").addEventListener("click",function(e){ var b=e.target.closest("button"); if(!b)return;
-    sel=b.dataset.t; Array.prototype.forEach.call(this.children,function(c){c.classList.toggle("sel",c===b);}); });
-  document.getElementById("d_cancel").onclick=closeSheet;
-  document.getElementById("d_save").onclick=function(){
-    var data={ type:sel, lat:lat, lng:lng, comment:document.getElementById("d_comment").value.trim(),
-      groupId:document.getElementById("d_group").value, by:operator||"匿名", ts:Date.now() };
-    upsert("discovery","d-"+Date.now().toString(36),data,false); closeSheet();
+
+/* こどもの名前をふやす（kind="child"・全端末で共有） */
+function addChildForm(cb){
+  if(!canEdit){ needLogin(); return; }
+  var h='<label class="fld">こどもの名前</label><input type="text" id="c_name" class="fld2" placeholder="例：はなこ">';
+  h+='<div class="hint">登録した名前は、合言葉でつながっている全員の端末で使えます。「だれの発見か」の選択肢になります。</div>';
+  h+='<div class="btnrow"><button class="btn ghost" id="c_cancel">やめる</button><button class="btn primary" id="c_save">ついかする</button></div>';
+  openSheet("こどもの名前をふやす", h);
+  var inp=document.getElementById("c_name"); if(inp){ try{ inp.focus(); }catch(e){} }
+  document.getElementById("c_cancel").onclick=function(){ if(typeof cb==="function") cb(); else closeSheet(); };
+  document.getElementById("c_save").onclick=function(){
+    var nm=document.getElementById("c_name").value.trim(); if(!nm){ flash("名前を入れてください"); return; }
+    var id="c-"+Date.now().toString(36);
+    upsert("child",id,{name:nm,ts:Date.now()},false); rememberChild(id);
+    flash("「"+nm+"」をついかしました");
+    if(typeof cb==="function") cb(id); else closeSheet();
   };
 }
+/* 名簿の管理（追加・削除） */
+function manageChildren(){
+  var cs=childList();
+  var h='<p class="note">子ども地図で使う名前の一覧です。「だれの発見か」の選択肢になります。</p>';
+  h+='<div class="btnrow"><button class="btn primary" id="cm_add" style="width:100%">＋ 名前をふやす</button></div>';
+  if(cs.length){
+    h+='<div id="cm_list">'+cs.map(function(c){ var n=list("discovery").filter(function(d){return d.childId===c.id;}).length;
+      return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 2px;border-bottom:1px solid var(--line,#eee)"><span style="font-weight:700">'+esc(c.name)+' <small style="color:var(--sub,#888);font-weight:600">発見'+n+'件</small></span><button class="btn warn" data-id="'+c.id+'" style="padding:5px 12px;min-height:0">消す</button></div>'; }).join("")+'</div>';
+  } else { h+='<div class="hint">まだ名前がありません。「＋ 名前をふやす」から追加してください。</div>'; }
+  openSheet("👧 こどもの名前", h);
+  document.getElementById("cm_add").onclick=function(){ addChildForm(manageChildren); };
+  var lst=document.getElementById("cm_list"); if(lst) lst.addEventListener("click",function(e){ var b=e.target.closest("button[data-id]"); if(!b)return;
+    var id=b.dataset.id, nm=childName(id), n=list("discovery").filter(function(d){return d.childId===id;}).length;
+    if(confirm("「"+nm+"」を消しますか？"+(n?("\n（この子の発見"+n+"件はそのまま残ります）"):""))){ upsert("child",id,store[id].data,true); manageChildren(); } });
+}
 
-/* 発見を記録（写真→現在地GPSにピン） */
+/* 発見を記録（名前→種類→写真→メモ→記録。写真をとった時点で名前・GPS・写真を先に保存＝押し忘れ保険） */
 function discoveryForm(){
-  var gs=list("group"); pendingPhotoFile=null;
-  var h='<label class="fld">どんな発見？</label><div class="typebtns" id="dtype">'+
+  var cs=childList(); pendingPhotoFile=null;
+  if(!cs.length){
+    openSheet("発見を記録",'<div class="hint">先に子どもの名前を登録してください。「＋ 名前をふやす」から追加できます。</div><div class="btnrow"><button class="btn ghost" id="d_cancel">やめる</button><button class="btn primary" id="d_addname">＋ 名前をふやす</button></div>');
+    document.getElementById("d_addname").onclick=function(){ addChildForm(function(){ discoveryForm(); }); };
+    document.getElementById("d_cancel").onclick=closeSheet; return;
+  }
+  var sel="like", draftId=null, curChild=defaultChildId();
+  var h='<label class="fld">だれの発見？（えらぶと次回もそのまま）</label>';
+  h+='<select id="d_child" class="fld2">'+cs.map(function(c){return '<option value="'+c.id+'"'+(c.id===curChild?" selected":"")+'>'+esc(c.name)+'</option>';}).join("")+'</select>';
+  h+='<div class="btnrow" style="margin-top:6px"><button class="btn ghost" id="d_addname" style="width:100%">＋ 名前をふやす</button></div>';
+  h+='<label class="fld">どんな発見？</label><div class="typebtns" id="dtype">'+
     '<button data-t="like" class="sel"><span class="e">❤️</span>すき<small>'+KDESC.like+'</small></button>'+
     '<button data-t="wakuwaku"><span class="e">⭐</span>ワクワク<small>'+KDESC.wakuwaku+'</small></button>'+
     '<button data-t="danger"><span class="e">⚠️</span>あぶない<small>'+KDESC.danger+'</small></button></div>';
   h+='<label class="fld">写真（任意・子どものお願いで撮影）</label>';
   h+='<div class="btnrow"><label class="btn primary" style="text-align:center;cursor:pointer;flex:1" id="dplbl">📷 写真を撮る<input type="file" accept="image/*" capture="environment" id="d_photo" hidden></label></div>';
   h+='<div class="note" id="dpprev"></div>';
-  h+='<label class="fld">コメント（子どもの言葉そのままでOK）</label><textarea id="d_comment" placeholder="例：おはなが きれいだった"></textarea>';
-  h+='<label class="fld">グループ</label><select id="d_group">'+gs.map(function(g){return '<option value="'+g.id+'">'+esc(g.name)+'</option>';}).join("")+'<option value="">（なし）</option></select>';
-  h+='<div class="hint">「記録する」を押すと、いまいる場所（GPS）にピンを立てて保存します。ずれていたら⚙→「ピンの位置をなおす」でドラッグできます。</div>';
-  h+='<div class="btnrow"><button class="btn ghost" id="d_cancel">やめる</button><button class="btn primary" id="d_save">記録する</button></div>';
+  h+='<label class="fld">メモ（任意・子どもの言葉そのままでOK）</label><textarea id="d_comment" placeholder="例：おはなが きれいだった"></textarea>';
+  h+='<div class="hint">写真をとると、その場で「なまえ・今いる場所（GPS）・写真」を先に保存します（記録ボタンの押し忘れ防止）。あとからメモを足して「記録する」でOK。ずれていたら⚙→「位置をなおす」でドラッグできます。</div>';
+  h+='<div class="btnrow"><button class="btn ghost" id="d_cancel">とじる</button><button class="btn primary" id="d_save">記録する</button></div>';
   openSheet("発見を記録", h);
-  var sel="like";
+  function patchDraft(){ if(draftId&&store[draftId]){ var g=Object.assign({},store[draftId].data);
+    g.type=sel; g.childId=curChild; g.comment=(document.getElementById("d_comment")||{}).value?document.getElementById("d_comment").value.trim():g.comment; upsert("discovery",draftId,g,false); } }
+  document.getElementById("d_child").addEventListener("change",function(){ curChild=this.value; rememberChild(curChild); patchDraft(); });
+  document.getElementById("d_addname").onclick=function(){ addChildForm(function(){ discoveryForm(); }); };
   document.getElementById("dtype").addEventListener("click",function(e){ var b=e.target.closest("button"); if(!b)return;
-    sel=b.dataset.t; Array.prototype.forEach.call(this.children,function(c){c.classList.toggle("sel",c===b);}); });
-  document.getElementById("d_photo").addEventListener("change",function(){ if(this.files&&this.files[0]){ pendingPhotoFile=this.files[0];
-    document.getElementById("dpprev").textContent="✓ 写真を1枚えらびました"; document.getElementById("dplbl").firstChild.nodeValue="📷 写真を撮り直す"; } });
+    sel=b.dataset.t; Array.prototype.forEach.call(this.children,function(c){c.classList.toggle("sel",c===b);}); patchDraft(); });
+  document.getElementById("d_photo").addEventListener("change",async function(){
+    if(!(this.files&&this.files[0])) return;
+    pendingPhotoFile=this.files[0];
+    var prev=document.getElementById("dpprev"); if(prev) prev.textContent="✓ 写真をえらびました（保存中…）";
+    var lbl=document.getElementById("dplbl"); if(lbl) lbl.firstChild.nodeValue="📷 写真を撮り直す";
+    if(!draftId){
+      rememberChild(curChild);
+      flash("📍 現在地を取得中…");
+      var pos=await getPos();
+      var c=pos?{lat:pos.lat,lng:pos.lng}:{lat:map.getCenter().lat,lng:map.getCenter().lng};
+      draftId="d-"+Date.now().toString(36);
+      var cm=document.getElementById("d_comment");
+      var data={ type:sel, lat:c.lat, lng:c.lng, comment:cm?cm.value.trim():"", childId:curChild, by:operator||"匿名", ts:Date.now(), photo:"", gps:!!pos };
+      upsert("discovery",draftId,data,false);
+      flash(pos?"先に保存しました（写真をアップ中…）":"GPSが取れず地図の中心に置きました。ドラッグで直せます");
+    }
+    await uploadDiscoveryPhoto(draftId,pendingPhotoFile);
+    var p2=document.getElementById("dpprev"); if(p2) p2.textContent="✓ 写真を保存しました（メモを足して「記録する」でOK）";
+  });
   document.getElementById("d_cancel").onclick=closeSheet;
   document.getElementById("d_save").onclick=async function(){
-    var comment=document.getElementById("d_comment").value.trim(), groupId=document.getElementById("d_group").value, file=pendingPhotoFile;
+    var comment=document.getElementById("d_comment").value.trim();
+    rememberChild(curChild);
+    if(draftId&&store[draftId]){
+      var g=Object.assign({},store[draftId].data); g.comment=comment; g.type=sel; g.childId=curChild; upsert("discovery",draftId,g,false);
+      closeSheet(); flash("記録しました"); return;
+    }
     flash("📍 現在地を取得中…");
     var pos=await getPos();
     var c=pos?{lat:pos.lat,lng:pos.lng}:{lat:map.getCenter().lat,lng:map.getCenter().lng};
     var id="d-"+Date.now().toString(36);
-    var data={ type:sel, lat:c.lat, lng:c.lng, comment:comment, groupId:groupId, by:operator||"匿名", ts:Date.now(), photo:"", gps:!!pos };
+    var data={ type:sel, lat:c.lat, lng:c.lng, comment:comment, childId:curChild, by:operator||"匿名", ts:Date.now(), photo:"", gps:!!pos };
     upsert("discovery",id,data,false); closeSheet();
     flash(pos?"発見を記録しました":"GPSが取れず地図の中心に置きました。ドラッグで直せます");
-    if(file) uploadDiscoveryPhoto(id,file);
   };
 }
 async function uploadDiscoveryPhoto(id,file){
@@ -1005,20 +1056,25 @@ function b64dec(s){ try{ s=s.replace(/-/g,"+").replace(/_/g,"/"); return JSON.pa
 function copyText(t){ try{ if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(t).then(function(){flash("リンクをコピーしました");},function(){ prompt("このリンクをコピーしてください",t); }); } else { prompt("このリンクをコピーしてください",t); } }catch(e){ prompt("このリンクをコピーしてください",t); } }
 function makeMyMap(){
   if(!canEdit){ needLogin(); return; }
-  var gs=list("group"); if(!gs.length){ flash("先にグループが必要です"); return; }
-  mmName=""; mmGroup=""; mmPick=[];
-  var h='<p class="note">子どもの「自分だけの地図」を作ります。名前とグループをえらび、写真を3枚までえらびます。</p>';
-  h+='<label class="fld">こどもの名前</label><input type="text" id="mm_name" class="fld2" placeholder="例：はなこ">';
-  h+='<label class="fld">グループ</label><select id="mm_group">'+gs.map(function(g,i){return '<option value="'+g.id+'"'+((fKids.group!=="all"&&fKids.group===g.id)||(fKids.group==="all"&&i===0)?" selected":"")+'>'+esc(g.name)+'</option>';}).join("")+'</select>';
+  var cs=childList();
+  if(!cs.length){
+    openSheet("🗺️ 自分だけの地図をつくる",'<div class="hint">先に子どもの名前を登録してください。「＋ 名前をふやす」から追加できます。</div><div class="btnrow"><button class="btn ghost" id="mm_cancel">やめる</button><button class="btn primary" id="mm_add">＋ 名前をふやす</button></div>');
+    document.getElementById("mm_add").onclick=function(){ addChildForm(makeMyMap); };
+    document.getElementById("mm_cancel").onclick=closeSheet; return;
+  }
+  mmName=""; mmChild=""; mmPick=[];
+  var pre=(fKids.child!=="all"&&childName(fKids.child))?fKids.child:defaultChildId();
+  var h='<p class="note">子どもの「自分だけの地図」を作ります。名前をえらび、写真を3枚までえらびます。</p>';
+  h+='<label class="fld">だれの地図？</label><select id="mm_child" class="fld2">'+cs.map(function(c){return '<option value="'+c.id+'"'+(c.id===pre?" selected":"")+'>'+esc(c.name)+'</option>';}).join("")+'</select>';
   h+='<div class="btnrow"><button class="btn ghost" id="mm_cancel">やめる</button><button class="btn primary" id="mm_next">写真をえらぶ →</button></div>';
   openSheet("🗺️ 自分だけの地図をつくる", h);
   document.getElementById("mm_cancel").onclick=closeSheet;
-  document.getElementById("mm_next").onclick=function(){ mmName=document.getElementById("mm_name").value.trim(); mmGroup=document.getElementById("mm_group").value;
-    if(!mmName){ flash("名前を入れてください"); return; } pickPhotos(); };
+  document.getElementById("mm_next").onclick=function(){ mmChild=document.getElementById("mm_child").value; mmName=childName(mmChild);
+    if(!mmChild){ flash("名前をえらんでください"); return; } pickPhotos(); };
 }
 function pickPhotos(){
-  var all=list("discovery").filter(function(d){ return d.photo && d.groupId===mmGroup; });
-  if(!all.length){ openSheet(mmName+"の地図：写真をえらぶ",'<div class="hint">このグループの写真つきの発見がまだありません。先に「発見を記録」で写真を撮ってください。</div><div class="btnrow"><button class="btn ghost" id="mm_back">← もどる</button></div>');
+  var all=list("discovery").filter(function(d){ return d.photo && d.childId===mmChild; });
+  if(!all.length){ openSheet(mmName+"の地図：写真をえらぶ",'<div class="hint">この子の写真つきの発見がまだありません。先に「発見を記録」で写真を撮ってください。</div><div class="btnrow"><button class="btn ghost" id="mm_back">← もどる</button></div>');
     document.getElementById("mm_back").onclick=makeMyMap; return; }
   mmPick=mmPick.filter(function(id){ return all.some(function(d){return d.id===id;}); });
   var h='<p class="note">すきな写真を<b>3枚まで</b>タップしてえらぶ。</p>';
@@ -1036,14 +1092,14 @@ function pickPhotos(){
 }
 function saveMyMap(){
   var id="m-"+Date.now().toString(36);
-  var data={ childName:mmName, groupId:mmGroup, picks:mmPick.slice(), by:operator||"匿名", ts:Date.now() };
+  var data={ childName:mmName, childId:mmChild, picks:mmPick.slice(), by:operator||"匿名", ts:Date.now() };
   upsert("mymap",id,data,false); flash("🗺️ "+mmName+"の地図をつくりました");
   openMyMapById(id);
 }
 function listMyMaps(){
   var ms=list("mymap").sort(function(a,b){return (b.ts||0)-(a.ts||0);});
   var h=ms.length?'<p class="note">作った「自分だけの地図」の一覧です。タップで開きます。</p>':'<div class="hint">まだありません。'+(canEdit?'「🗺️ 自分の地図をつくる」から作成できます。':'記録はログインした大学生の端末で作成します。')+'</div>';
-  h+='<div id="mm_list">'+ms.map(function(m){ var g=(store[m.groupId]&&store[m.groupId].data.name)||""; return '<button class="btn ghost" style="width:100%;text-align:left;margin:5px 0" data-id="'+m.id+'">🗺️ '+esc(m.childName)+' <small style="color:var(--sub);font-weight:600">'+esc(g)+'・'+((m.picks&&m.picks.length)||0)+'枚</small></button>'; }).join("")+'</div>';
+  h+='<div id="mm_list">'+ms.map(function(m){ return '<button class="btn ghost" style="width:100%;text-align:left;margin:5px 0" data-id="'+m.id+'">🗺️ '+esc(m.childName||childName(m.childId))+' <small style="color:var(--sub);font-weight:600">'+((m.picks&&m.picks.length)||0)+'枚</small></button>'; }).join("")+'</div>';
   openSheet("👀 みんなの自分地図", h);
   var lst=document.getElementById("mm_list"); if(lst) lst.addEventListener("click",function(e){ var b=e.target.closest("button[data-id]"); if(!b)return; openMyMapById(b.dataset.id); });
 }
@@ -1098,13 +1154,13 @@ function coopFilterPanel(){
   var ab=document.getElementById("addPlaceBtn"); if(ab) ab.onclick=function(){ closeSheet(); startAddPlace(); };
 }
 function kidsFilterPanel(){
-  var gs=list("group");
-  var h='<p class="note">表示する発見の種類とグループを選べます。</p><div class="chips" id="kf">'+
+  var cs=childList();
+  var h='<p class="note">表示する発見の種類と、だれの発見かを選べます。</p><div class="chips" id="kf">'+
     Object.keys(KTYPE).map(function(k){return '<button class="chip '+(fKids[k]?"":"off")+'" data-k="'+k+'">'+KTYPE[k].e+' '+KTYPE[k].t+'</button>';}).join("")+'</div>';
-  h+='<label class="fld">グループ</label><select id="kg"><option value="all">すべて</option>'+gs.map(function(g){return '<option value="'+g.id+'"'+(fKids.group===g.id?" selected":"")+'>'+esc(g.name)+'</option>';}).join("")+'</select>';
+  h+='<label class="fld">だれの発見</label><select id="kc"><option value="all">ぜんいん</option>'+cs.map(function(c){return '<option value="'+c.id+'"'+(fKids.child===c.id?" selected":"")+'>'+esc(c.name)+'</option>';}).join("")+'</select>';
   if(canEdit){
     h+='<div class="btnrow"><button class="btn primary" id="addDiscBtn">＋ 発見を記録（写真）</button></div>';
-    h+='<div class="btnrow"><button class="btn '+(kidsMove?"warn":"ghost")+'" id="kmove" style="width:100%">'+(kidsMove?"✓ 位置なおしモード中（押して終了）":"📍 ピンの位置をなおす")+'</button></div>';
+    h+='<div class="btnrow"><button class="btn ghost" id="cmName" style="flex:1">👧 名前をふやす・管理</button><button class="btn '+(kidsMove?"warn":"ghost")+'" id="kmove" style="flex:1">'+(kidsMove?"✓ 位置なおし中":"📍 位置をなおす")+'</button></div>';
   } else {
     h+='<div class="hint">記録するには、右上の「🔑 合言葉」でログインしてください。</div>';
   }
@@ -1114,8 +1170,9 @@ function kidsFilterPanel(){
   openSheet("子ども地図を絞り込む", h);
   document.getElementById("kf").addEventListener("click",function(e){ var b=e.target.closest(".chip"); if(!b)return;
     fKids[b.dataset.k]=!fKids[b.dataset.k]; b.classList.toggle("off"); render(); });
-  document.getElementById("kg").addEventListener("change",function(){ fKids.group=this.value; render(); });
+  document.getElementById("kc").addEventListener("change",function(){ fKids.child=this.value; render(); });
   var ab=document.getElementById("addDiscBtn"); if(ab) ab.onclick=function(){ closeSheet(); startAddDiscovery(); };
+  var cm=document.getElementById("cmName"); if(cm) cm.onclick=function(){ manageChildren(); };
   var km=document.getElementById("kmove"); if(km) km.onclick=function(){ kidsMove=!kidsMove; render(); kidsFilterPanel(); };
   var mk=document.getElementById("mkMap"); if(mk) mk.onclick=function(){ closeSheet(); makeMyMap(); };
   var sm=document.getElementById("seeMap"); if(sm) sm.onclick=function(){ closeSheet(); listMyMaps(); };

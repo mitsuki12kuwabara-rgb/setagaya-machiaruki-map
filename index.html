@@ -614,6 +614,15 @@ function drawSub(sub,col){
 function endGlowIcon(col){ return L.divIcon({className:"",html:'<div class="glow" style="box-shadow:0 0 0 3px '+col+'"></div>',iconSize:[30,30],iconAnchor:[15,24]}); }
 function drawPlanLine(g){
   var col=g.color||"#e8384f", vias=g.vias||{};
+  // 1本の決定ルート（実測のGPS）：施設→施設モデルに依存せず track をそのまま道として描く。
+  if(g.track && g.track.length>1){
+    L.polyline(g.track,{color:"#fff",weight:9,opacity:.9,lineCap:"round",lineJoin:"round"}).addTo(layer);
+    L.polyline(g.track,{color:col,weight:5,opacity:.95,lineCap:"round",lineJoin:"round"}).addTo(layer);
+    var s=g.track[0], e=g.track[g.track.length-1];
+    L.marker(s,{icon:stopIcon("#166534","出"),zIndexOffset:600,interactive:false}).addTo(layer);
+    L.marker(e,{icon:stopIcon("#b91c1c","着"),zIndexOffset:600,interactive:false}).addTo(layer);
+    return;
+  }
   var stops=[]; (g.stops||[]).forEach(function(pid){ var p=getPlace(pid); if(p) stops.push(p); });
   // 区間ごとに「施設→(なぞった中間点を目標に)→施設」を道なり(roadFollow)で結ぶ。
   // 道路ノードのみ頂点に出すのでヒゲ（横棒）は出ない。
@@ -635,7 +644,9 @@ function renderRoute(){
   });
   // ② 表示ONのプラン（または編集中プラン）の線＋番号を描く
   list("group").forEach(function(g){
-    if(g.id===activePlan || routeShow[g.id]===true) drawPlanLine(g);
+    // 決定ルート(track)は既定ON（明示的にOFFにしない限り表示）。通常プランは選択/ON時のみ。
+    var show=(g.id===activePlan) || (g.track ? routeShow[g.id]!==false : routeShow[g.id]===true);
+    if(show) drawPlanLine(g);
   });
   // ③ 描画中：続きの開始点（開いた端）を光らせる
   if(drawMode && activePlan && store[activePlan]){
@@ -695,9 +706,9 @@ function renderLegend(){
       row(SCOL.visit,"当日訪問OK")+row(SCOL.flyer,"ビラ掲示・設置OK")+
       row(SCOL.nego,"交渉中")+row(SCOL.candidate,"候補・未打診")+row(SCOL.land,"集合・解散");
   } else if(mode==="route"){
-    var shown=list("group").filter(function(g){return g.id===activePlan||routeShow[g.id]===true;});
+    var shown=list("group").filter(function(g){return g.id===activePlan||(g.track?routeShow[g.id]!==false:routeShow[g.id]===true);});
     h='<h4>プラン</h4>'+(shown.length?shown.map(function(g){return row(g.color||"#e8384f", g.name);}).join(""):'<div class="note">⚙でプランを選ぶと線が出ます</div>');
-    h+='<div class="note" style="margin-top:4px">緑/紫＝使える施設<br>線＝選んだプランの道</div>';
+    h+='<div class="note" style="margin-top:4px">緑/紫＝使える施設<br>線＝選んだプランの道<br>🚩 当日の決定ルート＝実際に歩いた道</div>';
   } else if(mode==="board"){
     var all=list("board"); var c={todo:0,check:0,done:0,removed:0}; all.forEach(function(b){c[b.status||"todo"]++;});
     var pctD=all.length?Math.round(c.done/all.length*100):0;
@@ -1366,12 +1377,12 @@ var GCOLORS=["#e8384f","#2b8cbe","#f59e0b","#16a34a","#7c3aed","#e8569b"];
 function routePanel(){
   var gs=list("group");
   var h='<p class="note">プランごとに、施設から施設へ指でなぞって道順を描けます。地図はふだん施設ピンだけ。見たいプランをONにすると、その道が出ます。</p>';
-  h+='<div class="chips" id="rtoggle">'+gs.map(function(g){ var on=routeShow[g.id]===true;
-    return '<button class="chip '+(on?"":"off")+'" data-g="'+g.id+'"><span class="sw" style="background:'+g.color+'"></span>'+esc(g.name)+'</button>';}).join("")+'</div>';
+  h+='<div class="chips" id="rtoggle">'+gs.map(function(g){ var on=g.track?(routeShow[g.id]!==false):(routeShow[g.id]===true);
+    return '<button class="chip '+(on?"":"off")+'" data-g="'+g.id+'"><span class="sw" style="background:'+g.color+'"></span>'+esc(g.name)+(g.track?' 🚩':'')+'</button>';}).join("")+'</div>';
   if(canEdit){
     h+='<label class="fld">描く／編集するプラン</label>'+
        '<div style="display:flex;gap:8px"><select id="reg" style="flex:1"><option value="">（選ぶ）</option>'+
-       gs.map(function(g){return '<option value="'+g.id+'"'+(g.id===activePlan?" selected":"")+'>'+esc(g.name)+'</option>';}).join("")+'</select>'+
+       gs.filter(function(g){return !g.track;}).map(function(g){return '<option value="'+g.id+'"'+(g.id===activePlan?" selected":"")+'>'+esc(g.name)+'</option>';}).join("")+'</select>'+
        '<button class="btn ghost" id="addGroup" style="flex:none;min-width:0;padding:11px 14px">＋プラン</button></div>';
     h+='<div id="rstops"></div>';
   } else {
@@ -1379,7 +1390,9 @@ function routePanel(){
   }
   openSheet("ルート（プラン）", h);
   document.getElementById("rtoggle").addEventListener("click",function(e){ var b=e.target.closest(".chip"); if(!b)return;
-    var id=b.dataset.g; routeShow[id]=!(routeShow[id]===true); b.classList.toggle("off"); render(); });
+    var id=b.dataset.g, g=store[id]&&store[id].data;
+    var cur=(g&&g.track)?(routeShow[id]!==false):(routeShow[id]===true); // 今表示中か（trackは既定ON）
+    routeShow[id]=!cur; b.classList.toggle("off", cur); render(); });
   var reg=document.getElementById("reg");
   if(reg) reg.addEventListener("change",function(){ activePlan=this.value||null; if(activePlan) routeShow[activePlan]=true; drawEditUI(); render(); });
   var ag=document.getElementById("addGroup"); if(ag) ag.onclick=addPlan;

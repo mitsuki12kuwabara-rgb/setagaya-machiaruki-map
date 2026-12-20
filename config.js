@@ -19,6 +19,7 @@ window.__CONFIG = {
   // 既定の地図の見た目（"sukkiri" すっきり / "meyasu" 目安 / "kihon" 基本）
   DEFAULT_BASEMAP: "meyasu",
 
-  // サーバーと同期する間隔（ミリ秒）。30秒。
-  SYNC_INTERVAL_MS: 30000
+  // サーバーと同期する間隔（ミリ秒）。5秒＝ほぼリアルタイム反映（写真・ピンも自動で出ます）。
+  // 端末が多くて通信が重い場合は 8000〜10000 に上げてください。
+  SYNC_INTERVAL_MS: 5000
 };

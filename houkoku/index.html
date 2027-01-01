@@ -63,6 +63,7 @@
   .gimg{position:relative;display:block;width:100%;border-radius:20px;overflow:hidden;background:#f3e7dc;margin:30px auto 0}
   .gimg img{width:100%;height:100%;object-fit:cover}
   .gimg .fb{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;border:1.5px dashed #d9bfa8;border-radius:20px;color:#b2957f;font-size:13px;font-weight:700;text-align:center;padding:12px}
+  .gimg.on .fb{display:none}
   /* アイコンスロット（絵文字フォールバック） */
   .icn{position:relative;width:66px;height:66px;margin:0 auto 14px;display:flex;align-items:center;justify-content:center}
   .icn i{font-size:42px;font-style:normal;line-height:1}
@@ -161,7 +162,7 @@
   <p class="lead">毎日通う道、いつも前を通るお店、何気なく見ているまちの景色。少し立ち止まってよく見ると、今まで気づかなかったことがたくさんあります。</p>
   <p class="lead">子どもたちの好奇心や気づきを大切にしながら、大学生と一緒にまちを歩き、地域の人と出会い、発見を地図にしていくイベントです。</p>
   <span class="emph">今日のまちの主役は、子どもたちです。</span>
-  <figure class="gimg" style="aspect-ratio:16 / 9;"><span class="fb">まちを見つめる子どものイラスト</span><img src="assets/intro/event.webp" alt="まちを見つめる子どものイラスト" loading="lazy" onerror="this.style.display='none'"></figure>
+  <figure class="gimg" style="aspect-ratio:16 / 9;"><span class="fb">まちを見つめる子どものイラスト</span><img src="assets/intro/event.webp" alt="まちを見つめる子どものイラスト" loading="lazy" onload="this.closest('.gimg').classList.add('on')" onerror="this.style.display='none'"></figure>
 </div></section>
 
 <section class="sec alt"><div class="wrap">
@@ -196,7 +197,7 @@
 <section class="sec alt"><div class="wrap">
   <h2>イベントが終わっても<br>子どもたちの発見は残ります</h2>
   <p class="lead">楽しかった一日の思い出とともに、地域の未来に役立つものを残していく。見つけたまちの魅力、人との出会い、少し危ないと感じた場所。一つひとつを地図に記録し、次の活動や地域の安全に生かします。</p>
-  <figure class="gimg" style="aspect-ratio:16 / 9;"><span class="fb">地図が広がっていくイラスト</span><img src="assets/intro/future.webp" alt="地図が広がっていくイラスト" loading="lazy" onerror="this.style.display='none'"></figure>
+  <figure class="gimg" style="aspect-ratio:16 / 9;"><span class="fb">地図が広がっていくイラスト</span><img src="assets/intro/future.webp" alt="地図が広がっていくイラスト" loading="lazy" onload="this.closest('.gimg').classList.add('on')" onerror="this.style.display='none'"></figure>
   <span class="emph">今日の子どもたちの発見が、明日、誰かが安心して歩ける道につながる。</span>
 </div></section>
 
